@@ -23,64 +23,94 @@ namespace VoxalistColours
     static const juce::Colour textDim        { 0xff7590b8 };
 
     static const juce::Colour eqCyan         { 0xff9ec8f0 };
-    static const juce::Colour toneTeal       { 0xff95d9ce };
     static const juce::Colour compAmber      { 0xfff0c98d };
-    static const juce::Colour optoGold       { 0xffebd998 };
-    static const juce::Colour vcaCoral       { 0xffeba896 };
     static const juce::Colour deEssGreen     { 0xff9ed9b5 };
-    static const juce::Colour satViolet      { 0xffcfb2e6 };
     static const juce::Colour dangerRed      { 0xffe87d7d };
 
-    inline juce::Colour accentFor (VoxalistRack::ModuleType type)
+    // Bold flat strips (user reference, 11-25): a solid faceplate and a solid knob colour
+    // per module on the cobalt rack. Text, arcs and outlines use the ink that reads best
+    // on the face (ivory or cobalt ink, >= 4.5:1 on every strip).
+    struct StripStyle { juce::Colour face, knob; };
+
+    inline StripStyle stripStyleFor (VoxalistRack::ModuleType type)
     {
         using MT = VoxalistRack::ModuleType;
+        const juce::Colour ivory { 0xfff6f4f1 }, navy { 0xff1f3760 }, red { 0xffd63a3f }, orange { 0xfff26b2c },
+                           cream { 0xffefe3c8 }, deepTeal { 0xff1e6b6b }, blush { 0xfff4b6c6 }, black { 0xff1d1e23 };
         switch (type)
         {
-            // Soft pastel accents for OLED traces / meter arcs inside dark inset screens.
-            case MT::visualEq:   return juce::Colour (0xff9ec4f2);
-            case MT::graphicEq:  return juce::Colour (0xff9cd4e8);
-            case MT::toneShaper: return juce::Colour (0xff99dbd1);
-            case MT::deEsser:    return juce::Colour (0xffa0dbb6);
-            case MT::platComp:   return juce::Colour (0xffc5cbe6);
-            case MT::redVca:     return juce::Colour (0xffebb0b0);
-            case MT::classic160: return juce::Colour (0xffefc2a8);
-            case MT::busVca:     return juce::Colour (0xffb0c4de);
-            case MT::blackFet:   return juce::Colour (0xffe8c794);
-            case MT::silverFet:  return juce::Colour (0xffd6e0ed);
-            case MT::opto2A:     return juce::Colour (0xffebd99e);
-            case MT::opto3A:     return juce::Colour (0xffedc69d);
-            case MT::saturation: return juce::Colour (0xffd6b8e8);
-            case MT::noiseGate:  return juce::Colour (0xffb5cde0);
+            case MT::visualEq:   return { juce::Colour (0xff2f5fb4), ivory };                    // cobalt
+            case MT::graphicEq:  return { juce::Colour (0xff9cc8ee), navy };                     // sky
+            case MT::toneShaper: return { juce::Colour (0xff2aa596), navy };                     // teal
+            case MT::deEsser:    return { blush, juce::Colour (0xffd4509a) };                    // blush
+            case MT::platComp:   return { juce::Colour (0xffb9a6e3), navy };                     // lilac
+            case MT::redVca:     return { juce::Colour (0xffc93339), juce::Colour (0xfff7974a) }; // red
+            case MT::classic160: return { juce::Colour (0xffedbb30), juce::Colour (0xff2e8c45) }; // yellow
+            case MT::busVca:     return { navy, orange };                                        // navy
+            case MT::blackFet:   return { black, red };                                          // black
+            case MT::silverFet:  return { juce::Colour (0xffc9ced6), black };                    // silver
+            case MT::opto2A:     return { deepTeal, cream };                                     // deep teal
+            case MT::opto3A:     return { juce::Colour (0xffe26fb4), ivory };                    // pink
+            case MT::saturation: return { orange, navy };                                        // orange
+            case MT::noiseGate:  return { juce::Colour (0xff6a45a8), blush };                    // purple
+            case MT::tones:      return { juce::Colour (0xff287a3c), juce::Colour (0xffedbb30) }; // green
+            case MT::redface:    return { juce::Colour (0xff51708e), red };                      // console grey-blue
+            case MT::weftline:   return { cream, deepTeal };                                     // cream
+            case MT::desk:       return { juce::Colour (0xffb5523b), cream };                    // brick
+            case MT::tape:       return { juce::Colour (0xffa7dcc2), red };                      // mint
             case MT::empty:
             case MT::count:      break;
         }
-        return textDim;
+        return { chainWell, textCream };
     }
 
-    inline std::pair<juce::Colour, juce::Colour> cardGradientFor (VoxalistRack::ModuleType type)
+    inline float relativeLuminance (juce::Colour c)
     {
-        using MT = VoxalistRack::ModuleType;
-        switch (type)
+        const auto lin = [] (juce::uint8 v)
         {
-            // 14 distinct flat-matte dusty pastel channel strip colors (soft chalky finish, no AI glow).
-            case MT::visualEq:   return { juce::Colour (0xff9cb6db), juce::Colour (0xff93add3) }; // 1. Pastel Cornflower
-            case MT::graphicEq:  return { juce::Colour (0xff9ac6d9), juce::Colour (0xff91bdd0) }; // 2. Pastel Sky
-            case MT::toneShaper: return { juce::Colour (0xff99cfc6), juce::Colour (0xff90c6bd) }; // 3. Pastel Seafoam
-            case MT::deEsser:    return { juce::Colour (0xffa2cfb4), juce::Colour (0xff99c6ab) }; // 4. Pastel Sage Mint
-            case MT::platComp:   return { juce::Colour (0xffb5bad4), juce::Colour (0xffacb1cb) }; // 5. Pastel Periwinkle
-            case MT::redVca:     return { juce::Colour (0xffdea8a8), juce::Colour (0xffd59f9f) }; // 6. Pastel Blush Rose
-            case MT::classic160: return { juce::Colour (0xffe3bba3), juce::Colour (0xffdab29a) }; // 7. Pastel Peach Clay
-            case MT::busVca:     return { juce::Colour (0xffa4b8cf), juce::Colour (0xff9bafc6) }; // 8. Pastel Slate Blue
-            case MT::blackFet:   return { juce::Colour (0xffa7adbd), juce::Colour (0xff9ea4b4) }; // 9. Pastel Pebble Grey
-            case MT::silverFet:  return { juce::Colour (0xffc7d0de), juce::Colour (0xffbec7d5) }; // 10. Pastel Cool Ice
-            case MT::opto2A:     return { juce::Colour (0xffdfd0a3), juce::Colour (0xffd6c79a) }; // 11. Pastel Buttercream
-            case MT::opto3A:     return { juce::Colour (0xffe3c19b), juce::Colour (0xffdab892) }; // 12. Pastel Apricot Sand
-            case MT::saturation: return { juce::Colour (0xffc9b0d9), juce::Colour (0xffc0a7d0) }; // 13. Pastel Soft Lilac
-            case MT::noiseGate:  return { juce::Colour (0xffaec2d1), juce::Colour (0xffa5b9c8) }; // 14. Pastel Mist Blue
-            case MT::empty:
-            case MT::count:      break;
-        }
-        return { juce::Colour (0xff12284d), juce::Colour (0xff0f2242) };
+            const auto x = (float) v / 255.0f;
+            return x <= 0.04045f ? x / 12.92f : std::pow ((x + 0.055f) / 1.055f, 2.4f);
+        };
+        return 0.2126f * lin (c.getRed()) + 0.7152f * lin (c.getGreen()) + 0.0722f * lin (c.getBlue());
+    }
+
+    inline float contrastRatio (juce::Colour a, juce::Colour b)
+    {
+        const auto la = relativeLuminance (a), lb = relativeLuminance (b);
+        return (juce::jmax (la, lb) + 0.05f) / (juce::jmin (la, lb) + 0.05f);
+    }
+
+    // Ivory or cobalt ink, whichever reads better on `face`.
+    inline juce::Colour inkOn (juce::Colour face)
+    {
+        return contrastRatio (face, textCream) > contrastRatio (face, inkDark) ? textCream : inkDark;
+    }
+
+    // OLED traces: the strip's knob colour, or its face when the knob is too dark for the screen.
+    inline juce::Colour accentFor (VoxalistRack::ModuleType type)
+    {
+        const auto s = stripStyleFor (type);
+        return relativeLuminance (s.knob) > 0.12f ? s.knob : s.face;
+    }
+
+    // A card publishes its style through these colour ids; child controls inherit them
+    // with findColour (id, true). The look-and-feel holds the defaults for anything outside a card.
+    enum StripColourIds
+    {
+        stripFaceColourId = 0x7a1f0001,
+        stripKnobColourId = 0x7a1f0002,
+        stripInkColourId  = 0x7a1f0003
+    };
+
+    inline juce::Colour inkOf (const juce::Component& c)  { return c.findColour (stripInkColourId, true); }
+    inline juce::Colour faceOf (const juce::Component& c) { return c.findColour (stripFaceColourId, true); }
+
+    inline void applyStripStyle (juce::Component& c, VoxalistRack::ModuleType type)
+    {
+        const auto s = stripStyleFor (type);
+        c.setColour (stripFaceColourId, s.face);
+        c.setColour (stripKnobColourId, s.knob);
+        c.setColour (stripInkColourId, inkOn (s.face));
     }
 }
 
@@ -151,16 +181,18 @@ public:
         }
         else
         {
-            auto fill = on ? VoxalistColours::cobaltBrand : VoxalistColours::inkDark.withAlpha (0.11f);
+            const auto ink = VoxalistColours::inkOf (*this);
+            const auto face = VoxalistColours::faceOf (*this);
+            auto fill = on ? ink : ink.withAlpha (0.11f);
             if (highlighted && isEnabled())
             {
-                fill = on ? VoxalistColours::cobaltBrand.brighter (0.15f) : VoxalistColours::inkDark.withAlpha (0.20f);
+                fill = on ? ink.interpolatedWith (face, 0.18f) : ink.withAlpha (0.20f);
             }
             g.setColour (fill);
             g.fillRect (b);
-            g.setColour (VoxalistColours::inkDark.withAlpha (on ? 0.85f : 0.30f));
+            g.setColour (ink.withAlpha (on ? 0.85f : 0.30f));
             g.drawRect (b, 1.0f);
-            g.setColour (on ? VoxalistColours::textCream : VoxalistColours::inkDark);
+            g.setColour (on ? face : ink);
         }
 
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
@@ -168,7 +200,7 @@ public:
 
         if (hasKeyboardFocus (false))
         {
-            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.setColour (headerStyle ? juce::Colours::white.withAlpha (0.85f) : VoxalistColours::inkOf (*this));
             g.drawRect (b.expanded (1.0f), 1.4f);
         }
     }
@@ -247,11 +279,69 @@ namespace VoxalistBar
     static const juce::Colour hover   { 0xff8ec4f2 };
 }
 
+// Headphone toggle for band solo. A mouse click never takes keyboard focus; Tab focus still
+// shows its outline.
+class HeadphoneSoloButton final : public juce::ToggleButton
+{
+public:
+    explicit HeadphoneSoloButton (juce::Colour activeCol = VoxalistColours::eqCyan) : onColour (activeCol)
+    {
+        setClickingTogglesState (true);
+        setWantsKeyboardFocus (true);
+        setMouseClickGrabsKeyboardFocus (false);
+        setTitle ("Solo band");
+        setTooltip ("Solo: hear only the selected band");
+    }
+
+    void setActiveColour (juce::Colour col) { onColour = col; repaint(); }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        juce::ToggleButton::mouseUp (e);
+        giveAwayKeyboardFocus();
+    }
+
+    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+    {
+        const auto on = getToggleState();
+        auto b = getLocalBounds().reduced (1).toFloat();
+        if (down) b.translate (0.0f, 0.6f);
+        g.setColour (on ? onColour : juce::Colour (0xff09224d).withAlpha (highlighted ? 0.95f : 0.75f));
+        g.fillRoundedRectangle (b, 3.0f);
+        g.setColour (on ? onColour.darker (0.35f) : VoxalistColours::borderSubtle);
+        g.drawRoundedRectangle (b, 3.0f, 1.0f);
+
+        // Headband arc over two ear cups.
+        const auto ink = on ? VoxalistColours::inkOn (onColour)
+                            : (highlighted ? VoxalistBar::hover : VoxalistColours::textCream.withAlpha (0.85f));
+        const auto side = juce::jmin (b.getWidth(), b.getHeight()) * 0.80f;
+        const auto icon = b.withSizeKeepingCentre (side, side);
+        const auto r = icon.getWidth() * 0.5f;
+        const auto arcR = r * 0.78f, cx = icon.getCentreX(), arcY = icon.getCentreY() + r * 0.05f;
+        juce::Path band;
+        band.addCentredArc (cx, arcY, arcR, arcR, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+        g.setColour (ink);
+        g.strokePath (band, juce::PathStrokeType (juce::jmax (1.5f, side * 0.11f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const auto cupW = r * 0.50f, cupH = r * 0.92f, cupY = arcY - r * 0.05f;
+        g.fillRoundedRectangle (cx - arcR - cupW * 0.5f, cupY, cupW, cupH, cupW * 0.4f);
+        g.fillRoundedRectangle (cx + arcR - cupW * 0.5f, cupY, cupW, cupH, cupW * 0.4f);
+
+        if (hasKeyboardFocus (false))
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.75f));
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 3.5f, 1.4f);
+        }
+    }
+
+private:
+    juce::Colour onColour;
+};
+
 // Threadline's (and Rockalizer's) preset-bar vector icons: crisp at every scale, no emoji.
 class PresetIconButton final : public juce::Button
 {
 public:
-    enum class Icon { add, save, remove, previous, next, list };
+    enum class Icon { add, save, remove, previous, next, list, undo, redo, copy };
 
     PresetIconButton (const juce::String& name, Icon iconToDraw)
         : juce::Button (name), icon (iconToDraw)
@@ -298,6 +388,43 @@ public:
         {
             g.drawLine (b.getCentreX(), b.getY(), b.getCentreX(), b.getBottom(), 2.4f);
             g.drawLine (b.getX(), b.getCentreY(), b.getRight(), b.getCentreY(), 2.4f);
+        }
+        else if (icon == Icon::undo || icon == Icon::redo)
+        {
+            // A hooked arrow pointing back (undo); redo is its exact mirror.
+            const auto side = juce::jmin (b.getWidth(), b.getHeight());
+            const auto a = b.withSizeKeepingCentre (side, side * 0.80f);
+            const auto tipX = a.getX() + a.getWidth() * 0.10f, top = a.getY() + a.getHeight() * 0.32f;
+            const auto r = (a.getBottom() - top) * 0.5f, turnX = a.getRight() - a.getWidth() * 0.12f - r;
+            juce::Path hook;
+            hook.startNewSubPath (a.getX() + a.getWidth() * 0.22f, a.getBottom());
+            hook.lineTo (turnX, a.getBottom());
+            hook.addCentredArc (turnX, top + r, r, r, 0.0f, juce::MathConstants<float>::pi, 0.0f, false);
+            hook.lineTo (tipX + side * 0.16f, top);
+            juce::Path head;
+            const auto h = side * 0.20f;
+            head.addTriangle (tipX, top, tipX + h * 1.2f, top - h, tipX + h * 1.2f, top + h);
+            if (icon == Icon::redo)
+            {
+                const auto flip = juce::AffineTransform::scale (-1.0f, 1.0f, a.getCentreX(), a.getCentreY());
+                hook.applyTransform (flip);
+                head.applyTransform (flip);
+            }
+            g.strokePath (hook, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.fillPath (head);
+        }
+        else if (icon == Icon::copy)
+        {
+            // Two overlapping sheets.
+            const auto side = juce::jmin (b.getWidth(), b.getHeight());
+            const auto sheet = juce::Rectangle<float> (side * 0.62f, side * 0.72f);
+            const auto back = sheet.withPosition (b.getCentreX() - side * 0.42f, b.getCentreY() - side * 0.46f);
+            const auto front = sheet.withPosition (b.getCentreX() - side * 0.20f, b.getCentreY() - side * 0.26f);
+            g.drawRoundedRectangle (back, 1.5f, 1.8f);
+            g.setColour (VoxalistBar::card);
+            g.fillRoundedRectangle (front, 1.5f);
+            g.setColour (colour);
+            g.drawRoundedRectangle (front, 1.5f, 1.8f);
         }
         else if (icon == Icon::save)
         {
@@ -404,7 +531,6 @@ namespace VoxalistMenus
 
     inline void showCategorisedModuleMenu (juce::Component& anchor,
                                            VoxalistRack::ModuleType currentType,
-                                           bool includeSlotActions,
                                            std::function<void (int)> callback)
     {
         if (activeAnchor == &anchor)
@@ -424,6 +550,10 @@ namespace VoxalistMenus
             eqSub.addItem (10 + (int) MT::visualEq,   "Curve EQ", true, currentType == MT::visualEq);
             eqSub.addItem (10 + (int) MT::graphicEq,  "10-Band",  true, currentType == MT::graphicEq);
             eqSub.addItem (10 + (int) MT::toneShaper, "Air Tone", true, currentType == MT::toneShaper);
+            eqSub.addSeparator();
+            eqSub.addItem (10 + (int) MT::tones,      "Tones",    true, currentType == MT::tones);
+            eqSub.addItem (10 + (int) MT::redface,    "Redface",  true, currentType == MT::redface);
+            eqSub.addItem (10 + (int) MT::weftline,   "Weftline", true, currentType == MT::weftline);
             root.addSubMenu ("EQ & Tone", eqSub);
         }
         {
@@ -450,15 +580,15 @@ namespace VoxalistMenus
         {
             juce::PopupMenu satSub;
             satSub.addItem (10 + (int) MT::saturation, "Glow Sat",   true, currentType == MT::saturation);
+            satSub.addItem (10 + (int) MT::desk,       "Desk",       true, currentType == MT::desk);
+            satSub.addItem (10 + (int) MT::tape,       "Tape",       true, currentType == MT::tape);
             root.addSubMenu ("Saturation", satSub);
         }
 
-        if (includeSlotActions && currentType != MT::empty)
+        if (currentType != MT::empty)
         {
             root.addSeparator();
-            root.addItem (100, "Duplicate");
             root.addItem (101, "Reset");
-            root.addItem (102, "Remove");
         }
 
         root.showMenuAsync (anchoredOptions (anchor, 184),
@@ -486,6 +616,9 @@ public:
         setColour (juce::PopupMenu::headerTextColourId, VoxalistColours::textMuted);
         setColour (juce::PopupMenu::highlightedBackgroundColourId, VoxalistColours::textCream);
         setColour (juce::PopupMenu::highlightedTextColourId, VoxalistColours::cobaltBrand);
+        setColour (VoxalistColours::stripFaceColourId, VoxalistColours::textCream);
+        setColour (VoxalistColours::stripKnobColourId, VoxalistColours::textCream);
+        setColour (VoxalistColours::stripInkColourId, VoxalistColours::inkDark);
     }
 
     juce::Font getPopupMenuFont() override
@@ -614,25 +747,23 @@ public:
         const auto radius = diameter * 0.5f;
         const auto angle = rotaryStartAngle + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
         const bool darkSurface = slider.isColourSpecified (juce::Slider::rotarySliderOutlineColourId);
+        const auto ink = VoxalistColours::inkOf (slider);
 
-        // Clean matte studio track + crisp value arc (sharp butt end-caps, zero neon glow).
+        // Flat track + value arc in the strip's ink (sharp butt ends, no glow).
         const auto arcR = radius + 3.0f;
         juce::Path bgArc;
         bgArc.addCentredArc (cx, cy, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
-        g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderOutlineColourId)
-                                 : VoxalistColours::inkDark.withAlpha (0.22f));
-        g.strokePath (bgArc, juce::PathStrokeType (2.4f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+        g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderOutlineColourId) : ink.withAlpha (0.25f));
+        g.strokePath (bgArc, juce::PathStrokeType (2.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
 
         const auto bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0
                           && std::abs (slider.getMinimum() + slider.getMaximum()) < 0.01;
         const auto anchor = bipolar ? (rotaryStartAngle + rotaryEndAngle) * 0.5f : rotaryStartAngle;
 
-        // Subtle hardware 12-o'clock center detent tick on bipolar pots.
-        const auto tickCol = darkSurface ? VoxalistColours::textCream.withAlpha (0.38f)
-                                         : VoxalistColours::inkDark.withAlpha (0.34f);
-        g.setColour (tickCol);
+        // 12-o'clock centre detent tick on bipolar pots.
         if (bipolar)
         {
+            g.setColour (darkSurface ? VoxalistColours::textCream.withAlpha (0.38f) : ink.withAlpha (0.45f));
             const float mx = cx + std::sin (anchor) * (arcR + 3.0f);
             const float my = cy - std::cos (anchor) * (arcR + 3.0f);
             g.fillRect (mx - 1.0f, my - 2.0f, 2.0f, 3.5f);
@@ -642,38 +773,26 @@ public:
         {
             juce::Path valArc;
             valArc.addCentredArc (cx, cy, arcR, arcR, 0.0f, anchor, angle, true);
-            g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderFillColourId)
-                                     : VoxalistColours::cobaltBrand);
+            g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderFillColourId) : ink);
             g.strokePath (valArc, juce::PathStrokeType (2.8f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
         }
 
-        // Tactile Warm Studio Ivory (#f6f4f1) machined hardware cap with sharp Cobalt notch.
-        g.setColour (darkSurface ? juce::Colours::black.withAlpha (0.40f)
-                                 : VoxalistColours::inkDark.withAlpha (0.22f));
-        g.fillEllipse (cx - radius + 0.5f, cy - radius + 2.0f, diameter, diameter);
-
+        // Solid flat knob: the strip's knob colour (or the slider's own fill, e.g. Curve EQ
+        // band colours), a darker rim, and a rounded pointer in whichever ink reads on it.
+        const auto knobCol = darkSurface ? VoxalistColours::textCream
+                           : slider.isColourSpecified (juce::Slider::rotarySliderFillColourId)
+                               ? slider.findColour (juce::Slider::rotarySliderFillColourId)
+                               : slider.findColour (VoxalistColours::stripKnobColourId, true);
         const auto outerR = radius - 0.8f;
-        juce::ColourGradient skirtGrad (juce::Colour (0xfff6f4ee), cx, cy - outerR,
-                                        juce::Colour (0xffddd8ce), cx, cy + outerR, false);
-        g.setGradientFill (skirtGrad);
+        g.setColour (knobCol);
         g.fillEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f);
+        g.setColour (knobCol.darker (0.45f));
+        g.drawEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f, 1.2f);
 
-        const auto faceR = outerR * 0.84f;
-        juce::ColourGradient faceGrad (juce::Colour (0xfffcfbf9), cx, cy - faceR,
-                                       juce::Colour (0xffe9e5dc), cx, cy + faceR, false);
-        g.setGradientFill (faceGrad);
-        g.fillEllipse (cx - faceR, cy - faceR, faceR * 2.0f, faceR * 2.0f);
-
-        g.setColour (VoxalistColours::inkDark.withAlpha (0.14f));
-        g.drawEllipse (cx - faceR, cy - faceR, faceR * 2.0f, faceR * 2.0f, 0.8f);
-
-        g.setColour (VoxalistColours::inkDark.withAlpha (darkSurface ? 0.60f : 0.48f));
-        g.drawEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f, 1.1f);
-
-        const float ptrW = juce::jmax (2.4f, outerR * 0.105f);
+        const float ptrW = juce::jmax (2.6f, outerR * 0.12f);
         juce::Path pointer;
-        pointer.addRectangle (-ptrW * 0.5f, -outerR + 2.2f, ptrW, outerR * 0.54f);
-        g.setColour (VoxalistColours::cobaltBrand);
+        pointer.addRoundedRectangle (-ptrW * 0.5f, -outerR * 0.86f, ptrW, outerR * 0.58f, ptrW * 0.5f);
+        g.setColour (VoxalistColours::inkOn (knobCol));
         g.fillPath (pointer, juce::AffineTransform::rotation (angle).translated (cx, cy));
     }
 
@@ -693,10 +812,11 @@ public:
         const auto botY = b.getBottom() - 8.0f;
         const auto midY = (topY + botY) * 0.5f;
 
-        g.setColour (VoxalistColours::inkDark.withAlpha (0.28f));
+        const auto ink = VoxalistColours::inkOf (slider);
+        g.setColour (ink.withAlpha (0.28f));
         g.drawHorizontalLine (juce::roundToInt (midY), cx - 8.0f, cx + 8.0f);
 
-        g.setColour (VoxalistColours::inkDark.withAlpha (0.35f));
+        g.setColour (ink.withAlpha (0.30f));
         g.fillRect (cx - 2.0f, topY, 4.0f, botY - topY);
 
         const auto pos = juce::jlimit (topY, botY, sliderPos);
@@ -704,110 +824,131 @@ public:
         const auto fillH = std::abs (pos - midY);
         if (fillH > 0.8f)
         {
-            g.setColour (VoxalistColours::cobaltBrand);
+            g.setColour (ink);
             g.fillRect (cx - 2.0f, fillTop, 4.0f, fillH);
         }
 
+        // Flat fader cap in the strip's knob colour with a contrasting index line.
+        const auto capCol = slider.findColour (VoxalistColours::stripKnobColourId, true);
         juce::Rectangle<float> cap (cx - 8.5f, pos - 5.0f, 17.0f, 10.0f);
-        g.setColour (VoxalistColours::inkDark.withAlpha (0.22f));
-        g.fillRect (cap.translated (0.0f, 1.4f));
-
-        juce::ColourGradient cg (juce::Colour (0xfffaf9f6), cap.getX(), cap.getY(),
-                                 juce::Colour (0xffe2ded5), cap.getX(), cap.getBottom(), false);
-        g.setGradientFill (cg);
+        g.setColour (capCol);
         g.fillRect (cap);
-        g.setColour (VoxalistColours::inkDark.withAlpha (0.50f));
+        g.setColour (capCol.darker (0.45f));
         g.drawRect (cap, 1.0f);
-        g.setColour (VoxalistColours::cobaltBrand);
+        g.setColour (VoxalistColours::inkOn (capCol));
         g.drawLine (cap.getX() + 3.0f, pos, cap.getRight() - 3.0f, pos, 1.5f);
     }
 };
 
-// Dark inset OLED analog needle-arc GR meter (20..10..7..5..3..1..0) matching
-// modern dark vocal strip & Helix Native meter bays.
-class OledArcGrMeter final : public juce::Component
+// Height of the effect-name header shared by rack cards and the Master I/O strip.
+inline constexpr int stripHeaderHeight = 32;
+
+// Analog VU gain-reduction meter: backlit ivory face under glass, a true VU scale
+// (needle travel proportional to voltage, -20..+3 with 0 VU at ~69% of the arc and a
+// red zone above it), the needle resting at 0 and swinging left as gain reduction
+// rises, and its pivot under a dark hood that carries the exact dB readout.
+class VuGrMeter final : public juce::Component
 {
 public:
-    void setGainReductionDb (float grDb, juce::Colour accentCol)
+    void setGainReductionDb (float grDb)
     {
-        smoothedGr = 0.72f * smoothedGr + 0.28f * juce::jlimit (0.0f, 20.0f, grDb);
-        accent = accentCol;
+        smoothedGr = 0.72f * smoothedGr + 0.28f * juce::jlimit (0.0f, 22.0f, grDb);
         repaint();
     }
 
     void paint (juce::Graphics& g) override
     {
-        auto b = getLocalBounds().toFloat();
-        g.setColour (VoxalistColours::oledScreen);
+        static const juce::Colour ink { 0xff1e1b16 }, red { 0xffc4302b };
+        const auto b = getLocalBounds().toFloat();
+        g.setColour (juce::Colour (0xff111317)); // bezel
         g.fillRect (b);
-        g.setColour (VoxalistColours::borderSubtle);
-        g.drawRect (b, 1.0f);
 
-        g.setColour (accent);
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
-        g.drawText ("-" + juce::String (smoothedGr, 1) + " dB",
-                    getWidth() - 82, 7, 72, 14, juce::Justification::centredRight, false);
+        const auto face = b.reduced (3.0f);
+        const auto hood = face.withTop (face.getBottom() - 19.0f);
+        const auto dial = face.withBottom (hood.getY());
 
-        const float pivotX = b.getCentreX();
-        const float pivotY = b.getBottom() - 14.0f;
-        const float arcR = juce::jmin (b.getWidth() * 0.40f, b.getHeight() - 36.0f);
-        if (arcR < 24.0f)
+        // Warm backlight, brightest low and centre like a lamp behind the scale.
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffbf3dd), dial.getCentreX(), dial.getBottom(),
+                                                 juce::Colour (0xffe0cc9c), dial.getX(), dial.getY(), true));
+        g.fillRect (dial);
+
+        // Flat arc like a real VU: pivot well below the window, widest radius whose end
+        // labels (12 px out) still clear the bezel, labels 10 px under the top edge.
+        constexpr float halfArc = 0.62f; // radians either side of vertical
+        const float r = juce::jmax (20.0f, (face.getWidth() * 0.5f - 12.0f) / std::sin (halfArc) - 12.0f);
+        const float cx = dial.getCentreX();
+        const float pivotY = dial.getY() + 22.0f + r;
+        const auto toLin = [] (float db) { return std::pow (10.0f, db / 20.0f); };
+        const auto angleFor = [&] (float db) // VU law: -20 at the left end, +3 at the right
         {
-            return;
+            const float t = (toLin (db) - toLin (-20.0f)) / (toLin (3.0f) - toLin (-20.0f));
+            return -halfArc + 2.0f * halfArc * t;
+        };
+        const auto at = [&] (float ang, float radius) { return juce::Point<float> (cx + std::sin (ang) * radius, pivotY - std::cos (ang) * radius); };
+
+        {
+            juce::Graphics::ScopedSaveState clip (g);
+            g.reduceClipRegion (dial.toNearestInt());
+
+            juce::Path scale;
+            scale.addCentredArc (cx, pivotY, r, r, 0.0f, -halfArc, angleFor (0.0f), true);
+            g.setColour (ink);
+            g.strokePath (scale, juce::PathStrokeType (1.1f));
+            juce::Path redZone;
+            redZone.addCentredArc (cx, pivotY, r + 2.5f, r + 2.5f, 0.0f, angleFor (0.0f), halfArc, true);
+            g.setColour (red);
+            g.strokePath (redZone, juce::PathStrokeType (4.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+
+            g.setFont (juce::FontOptions (8.5f, juce::Font::bold));
+            for (float db : { -20.0f, -10.0f, -7.0f, -5.0f, -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f })
+            {
+                const float ang = angleFor (db);
+                g.setColour (db > 0.0f ? red : ink);
+                g.drawLine ({ at (ang, r), at (ang, r + (db == 0.0f ? 7.0f : 5.0f)) }, db == 0.0f ? 1.6f : 1.1f);
+                const auto lp = at (ang, r + 12.0f);
+                g.drawText (juce::String ((int) std::abs (db)), juce::Rectangle<float> (lp.x - 9.0f, lp.y - 5.5f, 18.0f, 11.0f),
+                            juce::Justification::centred, false);
+            }
+            for (float db : { -15.0f, -8.5f, -6.0f, -4.0f, -2.5f, -1.5f, -0.5f, 0.5f, 1.5f, 2.5f }) // minor ticks
+            {
+                const float ang = angleFor (db);
+                g.setColour ((db > 0.0f ? red : ink).withAlpha (0.75f));
+                g.drawLine ({ at (ang, r), at (ang, r + 3.0f) }, 0.9f);
+            }
+
+            g.setColour (ink.withAlpha (0.78f));
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.drawText ("GR", juce::Rectangle<float> (cx - 20.0f, dial.getBottom() - 22.0f, 40.0f, 13.0f),
+                        juce::Justification::centred, false);
+
+            // Needle with a soft shadow on the face.
+            const float ang = angleFor (-juce::jmin (smoothedGr, 21.0f));
+            const auto tip = at (ang, r + 6.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.16f));
+            g.drawLine ({ juce::Point<float> (cx + 1.5f, pivotY + 1.5f), tip.translated (1.5f, 1.5f) }, 2.0f);
+            g.setColour (ink);
+            g.drawLine ({ juce::Point<float> (cx, pivotY), tip }, 1.4f);
+
+            // Glass: a faint sheen across the top, a shadow under the bezel lip.
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.20f), cx, dial.getY(),
+                                                     juce::Colours::white.withAlpha (0.0f), cx, dial.getY() + dial.getHeight() * 0.45f, false));
+            g.fillRect (dial);
+            g.setColour (juce::Colours::black.withAlpha (0.22f));
+            g.fillRect (dial.withHeight (2.0f));
         }
 
-        constexpr float startAng = -0.92f; // -20 dB (left)
-        constexpr float zeroAng  =  0.65f; //   0 dB (right-rest)
-        constexpr float endAng   =  0.92f; //  +3 zone
-
-        juce::Path scaleArc;
-        scaleArc.addCentredArc (pivotX, pivotY, arcR, arcR, 0.0f, startAng, endAng, true);
-        g.setColour (juce::Colour (0xff153166));
-        g.strokePath (scaleArc, juce::PathStrokeType (3.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
-
-        const float normGr = std::pow (juce::jlimit (0.0f, 1.0f, smoothedGr / 20.0f), 0.72f);
-        const float needleAng = zeroAng - normGr * (zeroAng - startAng);
-
-        if (smoothedGr > 0.05f)
-        {
-            juce::Path activeArc;
-            activeArc.addCentredArc (pivotX, pivotY, arcR, arcR, 0.0f, needleAng, zeroAng, true);
-            g.setColour (accent.withAlpha (0.88f));
-            g.strokePath (activeArc, juce::PathStrokeType (3.5f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
-        }
-
-        // Scale ticks: 20, 10, 7, 5, 3, 1, 0.
-        static constexpr std::array<float, 7> marks { 20.0f, 10.0f, 7.0f, 5.0f, 3.0f, 1.0f, 0.0f };
-        g.setFont (juce::FontOptions (8.5f, juce::Font::bold));
-        for (float m : marks)
-        {
-            const float t = std::pow (m / 20.0f, 0.72f);
-            const float a = zeroAng - t * (zeroAng - startAng);
-            const float x1 = pivotX + std::sin (a) * (arcR - 4.0f);
-            const float y1 = pivotY - std::cos (a) * (arcR - 4.0f);
-            const float x2 = pivotX + std::sin (a) * (arcR + 3.0f);
-            const float y2 = pivotY - std::cos (a) * (arcR + 3.0f);
-            g.setColour (std::abs (m) < 0.01f ? accent : VoxalistColours::textDim.brighter (0.25f));
-            g.drawLine (x1, y1, x2, y2, 1.2f);
-
-            const float lx = pivotX + std::sin (a) * (arcR - 14.0f);
-            const float ly = pivotY - std::cos (a) * (arcR - 14.0f);
-            g.drawText (juce::String ((int) m), juce::roundToInt (lx - 10.0f), juce::roundToInt (ly - 6.0f),
-                        20, 12, juce::Justification::centred, false);
-        }
-
-        // Illuminated needle + sharp square pivot cap.
-        const float tipX = pivotX + std::sin (needleAng) * (arcR + 5.0f);
-        const float tipY = pivotY - std::cos (needleAng) * (arcR + 5.0f);
-        g.setColour (VoxalistColours::textCream);
-        g.drawLine (pivotX, pivotY, tipX, tipY, 1.9f);
-        g.setColour (VoxalistColours::cobaltBrand);
-        g.fillRect (pivotX - 4.5f, pivotY - 4.5f, 9.0f, 9.0f);
+        g.setColour (juce::Colour (0xff17191e));
+        g.fillRect (hood);
+        g.setColour (juce::Colour (0xff2c3038));
+        g.fillRect (hood.withHeight (1.0f));
+        g.setColour (juce::Colour (0xffe9e1cd));
+        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+        g.drawText ((smoothedGr >= 0.05f ? "-" : "") + juce::String (smoothedGr, 1) + " dB", hood.withTrimmedTop (1.0f),
+                    juce::Justification::centred, false);
     }
 
 private:
     float smoothedGr = 0.0f;
-    juce::Colour accent = VoxalistColours::compAmber;
 };
 
 // Shared calibrated vocal RTA analyzer engine (Pre-EQ, Post-EQ, and Peak-Hold)

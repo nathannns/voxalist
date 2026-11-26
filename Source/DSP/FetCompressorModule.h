@@ -96,7 +96,8 @@ public:
         return -juce::Decibels::gainToDecibels (lastGain, -120.0f);
     }
 
-    void process (juce::AudioBuffer<float>& buffer)
+    // key: external sidechain (2 channels from keyOffset), or nullptr to detect on the input.
+    void process (juce::AudioBuffer<float>& buffer, const float* const* key = nullptr, int keyOffset = 0)
     {
         const auto stereo = buffer.getNumChannels() > 1;
         auto* left = buffer.getWritePointer (0);
@@ -116,8 +117,9 @@ public:
             r = gainCellProcess (r, g, channelMod);
 
             {
-                const auto dl = scHpf.process (0, l);
-                const auto dr = stereo ? scHpf.process (1, r) : dl;
+                // Feedback detector (after the gain cell); an external key is fed forward at the Input knob's gain.
+                const auto dl = scHpf.process (0, key != nullptr ? key[0][keyOffset + i] * inGain : l);
+                const auto dr = stereo ? scHpf.process (1, key != nullptr ? key[1][keyOffset + i] * inGain : r) : dl;
                 auto detSample = std::abs (dl) >= std::abs (dr) ? dl : dr;
                 if (isSilver)
                 {

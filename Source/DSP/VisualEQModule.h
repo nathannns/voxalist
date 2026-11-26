@@ -50,11 +50,48 @@ private:
     std::atomic<int> writePos { 0 };
 };
 
-// "Visual EQ" -- Interactive 6-section graphical parametric equalizer (HPF +
-// 4 parametric bell/shelf bands + LPF) in the style of FabFilter Pro-Q 2 and
-// Waves Renaissance Channel. Uses double-precision TPT SVF sections so rapid
-// 2D node dragging across frequency, gain, and Q is unconditionally stable and
-// free of biquad zipper transients.
+// Curve EQ nodes as drawn, low to high: 0 = low cut, 1..5 = bands, 6 = high cut.
+// Band 1 can switch to a low shelf and band 5 to a high shelf; bands 2-4 are bells.
+// The DSP, the parameter layout and both Curve EQ screens all read this one table.
+namespace CurveEq
+{
+    constexpr int numBands = 5, numNodes = numBands + 2, lowCut = 0, highCut = numBands + 1;
+
+    inline constexpr std::array<const char*, numNodes> freqIds { "veqHpf", "veqB1F", "veqB2F", "veqB3F", "veqB4F", "veqB5F", "veqLpf" };
+    inline constexpr std::array<const char*, numNodes> gainIds { "", "veqB1G", "veqB2G", "veqB3G", "veqB4G", "veqB5G", "" };
+    inline constexpr std::array<const char*, numNodes> qIds    { "", "veqB1Q", "veqB2Q", "veqB3Q", "veqB4Q", "veqB5Q", "" };
+    inline constexpr std::array<const char*, numNodes> labels  { "L", "1", "2", "3", "4", "5", "R" };
+    inline constexpr std::array<juce::uint32, numNodes> colours { 0xff9fb0c7, 0xfff07868, 0xfff0be5b, 0xff5cd69a,
+                                                                   0xff5ec4f5, 0xffb48cf0, 0xff9fb0c7 };
+
+    struct BandSpec { float minHz, maxHz, skew, defaultHz, defaultQ; bool shelf; };
+    inline constexpr std::array<BandSpec, numBands> bands {{
+        {   20.0f,   800.0f, 0.42f,   110.0f, 0.75f, true  },
+        {   50.0f,  4000.0f, 0.40f,   320.0f, 1.40f, false },
+        {  100.0f,  8000.0f, 0.42f,  1000.0f, 1.20f, false },
+        {  250.0f, 12000.0f, 0.42f,  2800.0f, 1.20f, false },
+        { 1000.0f, 20000.0f, 0.48f, 10000.0f, 0.75f, true  }
+    }};
+
+    constexpr bool isBand (int node) noexcept { return node >= 1 && node <= numBands; }
+
+    // Band b (0-based) as a filter mode; shelf = that band's shelf switch.
+    inline TptSvf::Mode modeFor (int b, bool shelf) noexcept
+    {
+        if (! shelf) return TptSvf::Mode::bell;
+        return b == 0 ? TptSvf::Mode::lowShelf : TptSvf::Mode::highShelf;
+    }
+
+    inline const char* shelfIdFor (int b) noexcept
+    {
+        return b == 0 ? "veqB1Shelf" : (b == numBands - 1 ? "veqB5Shelf" : nullptr);
+    }
+}
+
+// "Curve EQ" -- graphical parametric equalizer (HPF + 5 parametric bands + LPF)
+// in the style of FabFilter Pro-Q 2 and Waves Renaissance Channel. Uses
+// double-precision TPT SVF sections so rapid 2D node dragging across frequency,
+// gain, and Q is unconditionally stable and free of biquad zipper transients.
 class VisualEQModule
 {
 public:
@@ -63,20 +100,25 @@ public:
         float hpfHz = 75.0f;
         bool hpf24dB = true;
 
-        float b1Freq = 110.0f, b1GainDb = 0.0f, b1Q = 0.75f;
-        bool b1Shelf = true;
-
-        float b2Freq = 320.0f, b2GainDb = 0.0f, b2Q = 1.40f;
-        float b3Freq = 2800.0f, b3GainDb = 0.0f, b3Q = 1.20f;
-
-        float b4Freq = 10000.0f, b4GainDb = 0.0f, b4Q = 0.75f;
-        bool b4Shelf = true;
+        std::array<float, CurveEq::numBands> freq { 110.0f, 320.0f, 1000.0f, 2800.0f, 10000.0f };
+        std::array<float, CurveEq::numBands> gainDb {};
+        std::array<float, CurveEq::numBands> q { 0.75f, 1.40f, 1.20f, 1.20f, 0.75f };
+        std::array<bool, CurveEq::numBands> shelf { true, false, false, false, true };
 
         float lpfHz = 20000.0f;
         bool lpf24dB = false;
 
         float outputDb = 0.0f;
     };
+
+    VisualEQModule()
+    {
+        for (size_t b = 0; b < CurveEq::bands.size(); ++b)
+        {
+            bandFreq[b].setCurrentAndTargetValue (CurveEq::bands[b].defaultHz);
+            bandQ[b].setCurrentAndTargetValue (CurveEq::bands[b].defaultQ);
+        }
+    }
 
     void prepare (const juce::dsp::ProcessSpec& spec)
     {
@@ -85,13 +127,16 @@ public:
 
         hpfHz.reset (sampleRate, smoothSec);
         lpfHz.reset (sampleRate, smoothSec);
-        for (int i = 0; i < 4; ++i)
+        for (size_t i = 0; i < CurveEq::bands.size(); ++i)
         {
-            bandFreq[(size_t) i].reset (sampleRate, smoothSec);
-            bandGain[(size_t) i].reset (sampleRate, smoothSec);
-            bandQ[(size_t) i].reset (sampleRate, smoothSec);
+            bandFreq[i].reset (sampleRate, smoothSec);
+            bandGain[i].reset (sampleRate, smoothSec);
+            bandQ[i].reset (sampleRate, smoothSec);
         }
         outputGain.reset (sampleRate, smoothSec);
+        hpfMix.reset (sampleRate, 0.010);
+        lpfMix.reset (sampleRate, 0.010);
+        soloMix.reset (sampleRate, 0.010);
         reset();
     }
 
@@ -110,39 +155,42 @@ public:
         }
         hpfHz.setCurrentAndTargetValue (hpfHz.getTargetValue());
         lpfHz.setCurrentAndTargetValue (lpfHz.getTargetValue());
-        for (int i = 0; i < 4; ++i)
+        for (size_t i = 0; i < CurveEq::bands.size(); ++i)
         {
-            bandFreq[(size_t) i].setCurrentAndTargetValue (bandFreq[(size_t) i].getTargetValue());
-            bandGain[(size_t) i].setCurrentAndTargetValue (bandGain[(size_t) i].getTargetValue());
-            bandQ[(size_t) i].setCurrentAndTargetValue (bandQ[(size_t) i].getTargetValue());
+            bandFreq[i].setCurrentAndTargetValue (bandFreq[i].getTargetValue());
+            bandGain[i].setCurrentAndTargetValue (bandGain[i].getTargetValue());
+            bandQ[i].setCurrentAndTargetValue (bandQ[i].getTargetValue());
         }
         outputGain.setCurrentAndTargetValue (outputGain.getTargetValue());
         coeffCountdown = 0;
         refreshFiltersFromCurrent();
+        hpfMix.setCurrentAndTargetValue (hpfMix.getTargetValue());
+        lpfMix.setCurrentAndTargetValue (lpfMix.getTargetValue());
+        soloNode = soloTarget;
+        soloMix.setCurrentAndTargetValue (soloNode >= 0 ? 1.0 : 0.0);
+        for (auto& ch : channels) ch.solo.reset();
+        refreshSoloFilter();
     }
+
+    // Band solo (the headphone button): -1 = off, else a node (0 = low cut, 1..5 = bands,
+    // 6 = high cut). Plays that node's region of the EQ's input: a bell its band-pass at
+    // its frequency and Q, a shelf its shelf side, a cut what it removes. Changes fade
+    // out, switch, and fade back in over 10 ms.
+    void setSoloNode (int node) noexcept { soloTarget = juce::jlimit (-1, CurveEq::highCut, node); }
 
     void setParameters (const Parameters& p)
     {
         hpfHz.setTargetValue (juce::jlimit (20.0, 600.0, (double) p.hpfHz));
         hpf24 = p.hpf24dB;
 
-        bandFreq[0].setTargetValue (juce::jlimit (20.0, 800.0, (double) p.b1Freq));
-        bandGain[0].setTargetValue (juce::jlimit (-18.0, 18.0, (double) p.b1GainDb));
-        bandQ[0].setTargetValue (juce::jlimit (0.25, 10.0, (double) p.b1Q));
-        b1Shelf = p.b1Shelf;
-
-        bandFreq[1].setTargetValue (juce::jlimit (50.0, 4000.0, (double) p.b2Freq));
-        bandGain[1].setTargetValue (juce::jlimit (-18.0, 18.0, (double) p.b2GainDb));
-        bandQ[1].setTargetValue (juce::jlimit (0.25, 12.0, (double) p.b2Q));
-
-        bandFreq[2].setTargetValue (juce::jlimit (250.0, 12000.0, (double) p.b3Freq));
-        bandGain[2].setTargetValue (juce::jlimit (-18.0, 18.0, (double) p.b3GainDb));
-        bandQ[2].setTargetValue (juce::jlimit (0.25, 12.0, (double) p.b3Q));
-
-        bandFreq[3].setTargetValue (juce::jlimit (1000.0, 20000.0, (double) p.b4Freq));
-        bandGain[3].setTargetValue (juce::jlimit (-18.0, 18.0, (double) p.b4GainDb));
-        bandQ[3].setTargetValue (juce::jlimit (0.25, 10.0, (double) p.b4Q));
-        b4Shelf = p.b4Shelf;
+        for (size_t b = 0; b < CurveEq::bands.size(); ++b)
+        {
+            const auto& spec = CurveEq::bands[b];
+            bandFreq[b].setTargetValue (juce::jlimit ((double) spec.minHz, (double) spec.maxHz, (double) p.freq[b]));
+            bandGain[b].setTargetValue (juce::jlimit (-18.0, 18.0, (double) p.gainDb[b]));
+            bandQ[b].setTargetValue (juce::jlimit (0.25, spec.shelf ? 10.0 : 12.0, (double) p.q[b]));
+            shelf[b] = spec.shelf && p.shelf[b];
+        }
 
         lpfHz.setTargetValue (juce::jlimit (1500.0, 20000.0, (double) p.lpfHz));
         lpf24 = p.lpf24dB;
@@ -158,13 +206,31 @@ public:
         {
             hpfHz.getNextValue();
             lpfHz.getNextValue();
-            for (int b = 0; b < 4; ++b)
+            for (size_t b = 0; b < CurveEq::bands.size(); ++b)
             {
-                bandFreq[(size_t) b].getNextValue();
-                bandGain[(size_t) b].getNextValue();
-                bandQ[(size_t) b].getNextValue();
+                bandFreq[b].getNextValue();
+                bandGain[b].getNextValue();
+                bandQ[b].getNextValue();
             }
             const auto outLin = outputGain.getNextValue();
+            const auto hpfAmount = hpfMix.getNextValue();
+            const auto lpfAmount = lpfMix.getNextValue();
+
+            if (soloNode != soloTarget)
+            {
+                soloMix.setTargetValue (0.0);
+                if (! soloMix.isSmoothing())
+                {
+                    soloNode = soloTarget;
+                    for (auto& ch : channels) ch.solo.reset();
+                    refreshSoloFilter();
+                }
+            }
+            else
+            {
+                soloMix.setTargetValue (soloNode >= 0 ? 1.0 : 0.0);
+            }
+            const auto soloAmount = soloMix.getNextValue();
 
             if (--coeffCountdown <= 0)
             {
@@ -175,32 +241,31 @@ public:
             for (int ch = 0; ch < numChannels; ++ch)
             {
                 auto& state = channels[(size_t) ch];
-                auto y = (double) buffer.getSample (ch, i);
+                const auto x = (double) buffer.getSample (ch, i);
+                auto y = x;
 
-                if (hpfActive)
+                // HPF/LPF always run (warm state) and crossfade in and out at their
+                // OFF ends, so leaving 20 Hz / 20 kHz never switches a filter in mid-wave.
                 {
-                    y = state.hpfA.process (y);
-                    if (hpf24)
-                    {
-                        y = state.hpfB.process (y);
-                    }
+                    const auto hp = state.hpfA.process (y);
+                    const auto hp2 = state.hpfB.process (hp);
+                    y += ((hpf24 ? hp2 : hp) - y) * hpfAmount;
                 }
 
-                for (int b = 0; b < 4; ++b)
+                for (auto& band : state.bands)
                 {
-                    y = state.bands[(size_t) b].process (y);
+                    y = band.process (y);
                 }
 
-                if (lpfActive)
                 {
-                    y = state.lpfA.process (y);
-                    if (lpf24)
-                    {
-                        y = state.lpfB.process (y);
-                    }
+                    const auto lp = state.lpfA.process (y);
+                    const auto lp2 = state.lpfB.process (lp);
+                    y += ((lpf24 ? lp2 : lp) - y) * lpfAmount;
                 }
 
                 y *= outLin;
+                if (soloNode >= 0 || soloAmount > 0.0)
+                    y += (state.solo.process (x) - y) * soloAmount;
                 buffer.setSample (ch, i, (float) y);
             }
         }
@@ -211,8 +276,8 @@ private:
     {
         const auto curHpf = hpfHz.getCurrentValue();
         const auto curLpf = lpfHz.getCurrentValue();
-        hpfActive = curHpf > 20.5;
-        lpfActive = curLpf < 19900.0;
+        hpfMix.setTargetValue (curHpf > 20.5 ? 1.0 : 0.0);
+        lpfMix.setTargetValue (curLpf < 19900.0 ? 1.0 : 0.0);
 
         // 4th-order Butterworth Q pair (0.541196, 1.306563) vs 2nd-order (0.707107).
         const double hpfQ1 = hpf24 ? 0.5411961 : 0.70710678;
@@ -222,65 +287,53 @@ private:
 
         for (auto& ch : channels)
         {
-            if (hpfActive)
+            ch.hpfA.set (TptSvf::Mode::highPass, sampleRate, curHpf, hpfQ1);
+            ch.hpfB.set (TptSvf::Mode::highPass, sampleRate, curHpf, hpfQ2);
+
+            for (size_t b = 0; b < CurveEq::bands.size(); ++b)
             {
-                ch.hpfA.set (TptSvf::Mode::highPass, sampleRate, curHpf, hpfQ1);
-                if (hpf24)
-                {
-                    ch.hpfB.set (TptSvf::Mode::highPass, sampleRate, curHpf, hpfQ2);
-                }
+                ch.bands[b].set (CurveEq::modeFor ((int) b, shelf[b]), sampleRate, bandFreq[b].getCurrentValue(),
+                                 bandQ[b].getCurrentValue(), bandGain[b].getCurrentValue());
             }
 
-            ch.bands[0].set (b1Shelf ? TptSvf::Mode::lowShelf : TptSvf::Mode::bell,
-                             sampleRate, bandFreq[0].getCurrentValue(), bandQ[0].getCurrentValue(), bandGain[0].getCurrentValue());
-            ch.bands[1].set (TptSvf::Mode::bell,
-                             sampleRate, bandFreq[1].getCurrentValue(), bandQ[1].getCurrentValue(), bandGain[1].getCurrentValue());
-            ch.bands[2].set (TptSvf::Mode::bell,
-                             sampleRate, bandFreq[2].getCurrentValue(), bandQ[2].getCurrentValue(), bandGain[2].getCurrentValue());
-            ch.bands[3].set (b4Shelf ? TptSvf::Mode::highShelf : TptSvf::Mode::bell,
-                             sampleRate, bandFreq[3].getCurrentValue(), bandQ[3].getCurrentValue(), bandGain[3].getCurrentValue());
-
-            if (lpfActive)
-            {
-                ch.lpfA.set (TptSvf::Mode::lowPass, sampleRate, curLpf, lpfQ1);
-                if (lpf24)
-                {
-                    ch.lpfB.set (TptSvf::Mode::lowPass, sampleRate, curLpf, lpfQ2);
-                }
-            }
+            ch.lpfA.set (TptSvf::Mode::lowPass, sampleRate, curLpf, lpfQ1);
+            ch.lpfB.set (TptSvf::Mode::lowPass, sampleRate, curLpf, lpfQ2);
         }
+        refreshSoloFilter();
+    }
+
+    void refreshSoloFilter()
+    {
+        if (soloNode < 0) return;
+        auto mode = TptSvf::Mode::bandPass;
+        double hz = 0.0, q = 0.70710678;
+        if (soloNode == CurveEq::lowCut)       { mode = TptSvf::Mode::lowPass;  hz = hpfHz.getCurrentValue(); }
+        else if (soloNode == CurveEq::highCut) { mode = TptSvf::Mode::highPass; hz = lpfHz.getCurrentValue(); }
+        else
+        {
+            const auto b = (size_t) (soloNode - 1);
+            hz = bandFreq[b].getCurrentValue();
+            if (shelf[b]) mode = b == 0 ? TptSvf::Mode::lowPass : TptSvf::Mode::highPass;
+            else          q = bandQ[b].getCurrentValue();
+        }
+        for (auto& ch : channels)
+            ch.solo.set (mode, sampleRate, hz, q);
     }
 
     struct ChannelState
     {
-        TptSvf hpfA, hpfB, lpfA, lpfB;
-        std::array<TptSvf, 4> bands;
+        TptSvf hpfA, hpfB, lpfA, lpfB, solo;
+        std::array<TptSvf, CurveEq::numBands> bands;
     };
 
     std::array<ChannelState, 2> channels;
     juce::SmoothedValue<double> hpfHz { 75.0 }, lpfHz { 20000.0 }, outputGain { 1.0 };
-    std::array<juce::SmoothedValue<double>, 4> bandFreq {{
-        juce::SmoothedValue<double> (110.0),
-        juce::SmoothedValue<double> (320.0),
-        juce::SmoothedValue<double> (2800.0),
-        juce::SmoothedValue<double> (10000.0)
-    }};
-    std::array<juce::SmoothedValue<double>, 4> bandGain {{
-        juce::SmoothedValue<double> (0.0),
-        juce::SmoothedValue<double> (0.0),
-        juce::SmoothedValue<double> (0.0),
-        juce::SmoothedValue<double> (0.0)
-    }};
-    std::array<juce::SmoothedValue<double>, 4> bandQ {{
-        juce::SmoothedValue<double> (0.75),
-        juce::SmoothedValue<double> (1.40),
-        juce::SmoothedValue<double> (1.20),
-        juce::SmoothedValue<double> (0.75)
-    }};
+    std::array<juce::SmoothedValue<double>, CurveEq::numBands> bandFreq, bandGain, bandQ;
+    std::array<bool, CurveEq::numBands> shelf { true, false, false, false, true };
 
-    bool hpfActive = true, lpfActive = false;
+    juce::SmoothedValue<double> hpfMix { 1.0 }, lpfMix { 0.0 }, soloMix { 0.0 };
+    int soloNode = -1, soloTarget = -1;
     bool hpf24 = true, lpf24 = false;
-    bool b1Shelf = true, b4Shelf = true;
     double sampleRate = 48000.0;
     int coeffCountdown = 0;
 };

@@ -166,9 +166,9 @@ int main()
 
         VisualEQModule::Parameters p;
         p.hpfHz = 20.0f;
-        p.b3Freq = 2800.0f;
-        p.b3GainDb = 6.5f;
-        p.b3Q = 1.8f;
+        p.freq[3] = 2800.0f;
+        p.gainDb[3] = 6.5f;
+        p.q[3] = 1.8f;
         veq.setParameters (p);
 
         const float measuredCentre = measureSineGainDb ([&] (auto& b) { veq.process (b); }, 48000.0, 2800.0f, 0.1f);
@@ -276,21 +276,55 @@ int main()
         check (opto3A.getGainReductionDb() > opto2A.getGainReductionDb() * 1.4f,
                "LA-3A (3A Opto) grabs initial 2.6ms transient faster than LA-2A (2A Opto)");
 
-        // Threadline 3-band hysteresis + hold Noise Gate validation.
-        NoiseGateModule gate;
-        gate.prepare (spec);
-        gate.setParameters (60.0f, 20.0f, 65.0f);
-        const float loudGateDb = measureSineGainDb ([&] (auto& b) { gate.process (b); }, 48000.0, 900.0f, 0.25f);
-        gate.reset();
+        // Noise Gate, Pro-G semantics: Threshold = the side chain's peak, per-style hysteresis,
+        // Range floor, 48 dB/oct side-chain HPF.
         {
-            juce::AudioBuffer<float> settle (2, 256);
-            settle.clear();
-            for (int b = 0; b < 90; ++b) gate.process (settle); // 480 ms silence to let decay settle
+            // Gain (dB) over the last 100 ms of `seconds` of a 900 Hz (or `hz`) sine whose peak
+            // follows peakDb(t); returns {gain at t1, gain at end}.
+            const auto runGate = [] (NoiseGateModule::Settings gs, std::function<float (double)> peakDb, double seconds, double hz = 900.0)
+            {
+                NoiseGateModule g;
+                g.prepare ({ 48000.0, 256, 2 });
+                g.setParameters (gs);
+                const int n = (int) (48000.0 * seconds);
+                juce::AudioBuffer<float> b (2, 256);
+                double inSq = 0.0, outSq = 0.0;
+                for (int s0 = 0; s0 < n; s0 += 256)
+                {
+                    for (int i = 0; i < 256; ++i)
+                    {
+                        const double t = (s0 + i) / 48000.0;
+                        const float x = (float) (std::pow (10.0, peakDb (t) / 20.0) * std::sin (juce::MathConstants<double>::twoPi * hz * t));
+                        b.setSample (0, i, x); b.setSample (1, i, x);
+                        if (s0 + i >= n - 4800) inSq += (double) x * x;
+                    }
+                    g.process (b);
+                    for (int i = 0; i < 256; ++i)
+                        if (s0 + i >= n - 4800) outSq += (double) b.getSample (0, i) * b.getSample (0, i);
+                }
+                return 10.0f * std::log10 ((float) ((outSq + 1.0e-30) / (inSq + 1.0e-30)));
+            };
+            NoiseGateModule::Settings gs;
+            gs.style = NoiseGateModule::vocal; gs.thresholdDb = -40.0f; gs.ratio = 100.0f; gs.rangeDb = 40.0f;
+            gs.attackMs = 0.1f; gs.holdMs = 0.0f; gs.releaseMs = 50.0f; gs.scHpfHz = 20.0f;
+            auto flat = gs; // Classic: no Vocal HF weighting to read the sine's switch-on click
+            flat.style = NoiseGateModule::classic;
+            const float above = runGate (flat, [] (double) { return -39.5f; }, 1.0);
+            const float below = runGate (flat, [] (double) { return -40.5f; }, 1.0);
+            const float held = runGate (gs, [] (double t) { return t < 0.5 ? -30.0f : -46.0f; }, 1.5); // 6 dB under: inside 7.6 dB
+            const float shut = runGate (gs, [] (double t) { return t < 0.5 ? -30.0f : -49.0f; }, 1.5); // 9 dB under: closes
+            check (std::abs (above) < 0.1f && below < -39.0f && std::abs (held) < 0.1f && shut < -39.0f,
+                   "Noise Gate opens at the sine's peak (" + juce::String (above, 2) + " / " + juce::String (below, 1)
+                   + " dB at +/-0.5 dB) and holds open within its 7.6 dB hysteresis (" + juce::String (held, 2) + " / " + juce::String (shut, 1) + " dB)");
+
+            gs.scHpfHz = 120.0f;
+            const float rumble = runGate (gs, [] (double t) { return t < 0.3 ? -10.0f : -30.0f; }, 1.5, 55.0);
+            check (rumble < -39.0f, "Noise Gate side-chain HPF ignores 55 Hz rumble 10 dB over threshold (" + juce::String (rumble, 1) + " dB)");
+
+            gs.scHpfHz = 20.0f; gs.ratio = 2.0f; gs.kneeDb = 0.0f; gs.style = NoiseGateModule::clean;
+            const float expand = runGate (gs, [] (double t) { return t < 0.3 ? -20.0f : -57.0f; }, 2.5);
+            check (std::abs (expand - (-12.8f)) < 0.5f, "Noise Gate 2:1 expander 17 dB under threshold reduces 12.8 dB as Pro-G (" + juce::String (expand, 2) + " dB)");
         }
-        const float quietFloorDb = measureSineGainDb ([&] (auto& b) { gate.process (b); }, 48000.0, 240.0f, 0.0004f);
-        check (std::abs (loudGateDb) < 0.2f && quietFloorDb < -22.0f,
-               "Threadline Noise Gate passes vocals cleanly (" + juce::String (loudGateDb, 2)
-               + " dB) & attenuates room noise (" + juce::String (quietFloorDb, 1) + " dB)");
     }
 
     // 5. Multi-instance chain duplication + Editor construction + 44.1-192 kHz preset soak.
@@ -303,24 +337,20 @@ int main()
 
         // Stress-test switching every slot through every module type (including 10-Band <-> Curve EQ)
         // and opening/closing the expanded Curve EQ view while live attachments are active.
-        // Verify all 13 active effects have distinct faceplate colors & accents.
+        // Every effect has its own faceplate, and its text ink reads at >= 4.5:1 (WCAG AA).
         {
-            std::vector<juce::uint32> seenCardCols, seenAccents;
-            bool uniqueCols = true;
+            std::vector<juce::uint32> seenFaces;
+            float worstInk = 99.0f;
             for (int m = 1; m < (int) VoxalistRack::ModuleType::count; ++m)
             {
-                const auto mt = static_cast<VoxalistRack::ModuleType> (m);
-                const auto topArgb = VoxalistColours::cardGradientFor (mt).first.getARGB();
-                const auto accArgb = VoxalistColours::accentFor (mt).getARGB();
-                if (std::find (seenCardCols.begin(), seenCardCols.end(), topArgb) != seenCardCols.end()
-                    || std::find (seenAccents.begin(), seenAccents.end(), accArgb) != seenAccents.end())
-                {
-                    uniqueCols = false;
-                }
-                seenCardCols.push_back (topArgb);
-                seenAccents.push_back (accArgb);
+                const auto face = VoxalistColours::stripStyleFor (static_cast<VoxalistRack::ModuleType> (m)).face;
+                if (std::find (seenFaces.begin(), seenFaces.end(), face.getARGB()) == seenFaces.end())
+                    seenFaces.push_back (face.getARGB());
+                worstInk = juce::jmin (worstInk, VoxalistColours::contrastRatio (face, VoxalistColours::inkOn (face)));
             }
-            check (uniqueCols && seenCardCols.size() == 14, "All 14 effect modules have distinct pastel faceplate & accent colors");
+            check (seenFaces.size() == (size_t) VoxalistRack::ModuleType::count - 1 && worstInk >= 4.5f,
+                   "All " + juce::String ((int) VoxalistRack::ModuleType::count - 1) + " effect modules have distinct faceplates, text ink >= 4.5:1 (worst "
+                       + juce::String (worstInk, 2) + ":1)");
         }
 
         if (auto* vmrEd = dynamic_cast<VoxalistAudioProcessorEditor*> (editor.get()))
@@ -383,7 +413,8 @@ int main()
                    && std::abs (outKnobB.getCentreX() - outMeterB.getCentreX()) <= 1,
                    "Right-side Master I/O section places vertical IN & OUT meters with INPUT & OUTPUT knobs aligned below each meter");
 
-            // Verify Rockalizer-style grip handle live drag-reorder moves Curve EQ & shifts 2x width.
+            // Drag the card body (header strip above the effect name) with real mouse events:
+            // moves Curve EQ & shifts 2x width.
             std::vector<RackModuleCard*> cards;
             for (int c = 0; c < vmrEd->getNumChildComponents(); ++c)
             {
@@ -394,15 +425,51 @@ int main()
             }
             if (cards.size() == VoxalistRack::numSlots)
             {
-                const int startScreenX = cards[0]->localPointToGlobal (juce::Point<int> { 20, 10 }).x;
+                // Curve EQ controls keep fixed places whichever node (L, 1-5, R) is selected.
+                const juce::StringArray tabNames { "L", "1", "2", "3", "4", "5", "R" };
+                std::vector<juce::Rectangle<int>> first;
+                bool fixed = true;
+                for (const auto& name : tabNames)
+                {
+                    for (int c = 0; c < cards[0]->getNumChildComponents(); ++c)
+                        if (auto* tab = dynamic_cast<juce::Button*> (cards[0]->getChildComponent (c));
+                            tab != nullptr && tab->getButtonText() == name && tab->onClick)
+                            tab->onClick();
+                    std::vector<juce::Rectangle<int>> now;
+                    for (int c = 0; c < cards[0]->getNumChildComponents(); ++c)
+                    {
+                        auto* child = cards[0]->getChildComponent (c);
+                        auto* button = dynamic_cast<juce::Button*> (child);
+                        if (dynamic_cast<juce::Slider*> (child) != nullptr
+                            || (button != nullptr && ! tabNames.contains (button->getButtonText())))
+                            now.push_back (child->getBounds());
+                    }
+                    if (first.empty()) first = now; else fixed = fixed && now == first;
+                }
+                check (fixed && first.size() >= 5, "Curve EQ knobs and switch keep fixed places across all 7 band tabs ("
+                                                       + juce::String ((int) first.size()) + " controls)");
+
+                auto& card = *cards[0];
+                const juce::Point<int> downLocal { 20, 6 };
+                const auto downScreen = card.localPointToGlobal (downLocal);
                 const int targetScreenX = cards[2]->localPointToGlobal (juce::Point<int> { cards[2]->getWidth() + 40, 10 }).x;
-                cards[0]->gripHandle.onStart (startScreenX);
-                cards[0]->gripHandle.onDrag (startScreenX + (targetScreenX - startScreenX) / 2);
-                cards[0]->gripHandle.onDrag (targetScreenX);
-                cards[0]->gripHandle.onFinish();
+                const auto now = juce::Time::getCurrentTime();
+                const auto mouseAt = [&] (int screenX)
+                {
+                    // Positions are card-relative at the moment of the event (the card follows the mouse).
+                    const auto downPos = card.getLocalPoint (nullptr, downScreen).toFloat();
+                    const auto pos = card.getLocalPoint (nullptr, juce::Point<int> { screenX, downScreen.y }).toFloat();
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos,
+                                             juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                             &card, &card, now, downPos, now, 1, screenX != downScreen.x);
+                };
+                card.mouseDown (mouseAt (downScreen.x));
+                card.mouseDrag (mouseAt (downScreen.x + (targetScreenX - downScreen.x) / 2));
+                card.mouseDrag (mouseAt (targetScreenX));
+                card.mouseUp (mouseAt (targetScreenX));
                 check (proc.getSlotType (2) == VoxalistRack::ModuleType::visualEq
                        && std::abs (cards[2]->getWidth() - 2 * cards[0]->getWidth()) <= 2,
-                       "Rockalizer-style grip drag moves Curve EQ to Slot 3 & shifts 2x width");
+                       "Dragging a card body moves Curve EQ to Slot 3 & shifts 2x width");
             }
 
             for (int s = 0; s < VoxalistRack::numSlots; ++s)
@@ -440,6 +507,27 @@ int main()
             const float measuredDiff = vmrEd->getMasterIoSection().getDisplayedDiffDb();
             check (std::abs (measuredDiff - 4.5f) < 0.25f,
                    "Master I/O section tracks +4.5 dB Output-vs-Input level difference (" + juce::String (measuredDiff, 2) + " dB)");
+
+            // Auto Gain: listens (silence doesn't count), then sets Output so output = input.
+            auto& io = vmrEd->getMasterIoSection();
+            io.startAutoGain();
+            bool listenedThroughSilence = true;
+            for (int b = 0; b < 520; ++b)
+            {
+                const bool silent = b < 80;
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float sVal = silent ? 0.0f : 0.25f * std::sin (0.12f * (float) (b * 256 + i));
+                    ioBuf.setSample (0, i, sVal);
+                    ioBuf.setSample (1, i, sVal);
+                }
+                proc.processBlock (ioBuf, ioMidi);
+                if (b % 4 == 0) io.tickMeters();
+                if (b == 79) listenedThroughSilence = io.getAutoGainState() == MasterIoSection::AutoGain::listening;
+            }
+            const float outAfter = proc.getApvts().getRawParameterValue ("masterOutGain")->load();
+            check (listenedThroughSilence && io.getAutoGainState() == MasterIoSection::AutoGain::done && std::abs (outAfter) < 0.3f,
+                   "Auto Gain waits through silence, then sets Output so output = input (Output 4.5 -> " + juce::String (outAfter, 2) + " dB)");
             VoxalistPresets::setPlainValue (proc.getApvts(), "masterInGain", 0.0f);
             VoxalistPresets::setPlainValue (proc.getApvts(), "masterOutGain", 0.0f);
         }
@@ -450,11 +538,33 @@ int main()
 
         juce::MidiBuffer midi;
         const float oneFetDb = measureSineGainDb ([&] (auto& b) { proc.processBlock (b, midi); }, 48000.0, 1000.0f, 0.55f);
-        const bool duplicated = proc.duplicateSlot (0);
+        proc.setSlotModuleType (1, VoxalistRack::ModuleType::blackFet);
         const float twoFetDb = measureSineGainDb ([&] (auto& b) { proc.processBlock (b, midi); }, 48000.0, 1000.0f, 0.55f);
-        check (duplicated && twoFetDb < oneFetDb - 2.0f,
-               "Multi-instance chain runs duplicate Black FET compressors cumulatively (1x: "
+        check (twoFetDb < oneFetDb - 2.0f,
+               "Multi-instance chain runs two Black FET compressors cumulatively (1x: "
                + juce::String (oneFetDb, 2) + " dB, 2x: " + juce::String (twoFetDb, 2) + " dB)");
+
+        // Curve EQ band 3 (the 1 kHz bell added between the old bands 2 and 3), plugin parameter -> DSP.
+        for (int s = 0; s < VoxalistRack::numSlots; ++s) proc.clearSlot (s);
+        proc.setSlotModuleType (0, VoxalistRack::ModuleType::visualEq);
+        VoxalistPresets::setPlainValue (proc.getApvts(), VoxalistRack::slotParamId (0, "veqHpf"), 20.0f);
+        VoxalistPresets::setPlainValue (proc.getApvts(), VoxalistRack::slotParamId (0, "veqB3G"), 6.0f);
+        const float band3Db = measureSineGainDb ([&] (auto& b) { proc.processBlock (b, midi); }, 48000.0, 1000.0f, 0.1f);
+        check (std::abs (band3Db - 6.0f) < 0.3f,
+               "Curve EQ band 3 (1 kHz bell) boosts +6 dB through the rack (" + juce::String (band3Db, 2) + " dB)");
+
+        // Session reload reads switches back exactly (pluginval VST3 "state restoration"): a host
+        // leaves Enabled at a raw 0.89, the saved state says ON, the restore must report 1.
+        {
+            auto* enabled = proc.getApvts().getParameter (VoxalistRack::slotParamId (0, "on"));
+            enabled->setValue (1.0f);
+            juce::MemoryBlock saved;
+            proc.getStateInformation (saved);
+            enabled->setValue (0.89f);
+            proc.setStateInformation (saved.getData(), (int) saved.getSize());
+            check (enabled->getValue() == 1.0f,
+                   "Session reload restores switches exactly (Enabled reads " + juce::String (enabled->getValue(), 3) + ")");
+        }
 
         bool allFinite = true;
         for (double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
@@ -664,6 +774,229 @@ int main()
         check (worstDiff < 1.0e-6, "Compressor Mix 0% is exactly the dry signal (max diff " + juce::String (worstDiff, 9) + ")");
     }
 
+    // 9b. Gate Lookahead: +10 ms reported latency, the onset passes at full gain, and ACTIVE off
+    //     stays exactly the dry signal on the new latency.
+    {
+        const auto onsetDb = [&] (bool lookahead, int& latency, double& activeOffDiff)
+        {
+            VoxalistAudioProcessor proc;
+            proc.prepareToPlay (48000.0, 256);
+            loadSingleSlot (proc, MT::noiseGate, { { "gateStyle", 0.0f }, { "gateThresh", -40.0f }, { "gateRatio", 100.0f },
+                                                   { "gateRange", 60.0f }, { "gateAttack", 2.0f }, { "gateHold", 0.0f },
+                                                   { "gateLaOn", lookahead ? 1.0f : 0.0f }, { "gateLookahead", 10.0f } });
+            juce::AudioBuffer<float> b (2, 256);
+            for (int blk = 0; blk < 20; ++blk) { b.clear(); proc.processBlock (b, noMidi); } // latency switch under the fade
+            latency = proc.getLatencySamples();
+            std::vector<float> in, out;
+            for (int blk = 0; blk < 40; ++blk)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    const int k = blk * 256 + i;
+                    const float x = k >= 4096 ? 0.3f * (float) std::sin (0.13 * k) : 0.0f; // step onset at 4096
+                    b.setSample (0, i, x); b.setSample (1, i, x);
+                    in.push_back (x);
+                }
+                proc.processBlock (b, noMidi);
+                for (int i = 0; i < 256; ++i) out.push_back (b.getSample (0, i));
+            }
+            double pi = 0.0, po = 0.0;
+            for (int k = 4096; k < 4096 + 48; ++k) { pi += (double) in[(size_t) k] * in[(size_t) k]; po += (double) out[(size_t) (k + latency)] * out[(size_t) (k + latency)]; }
+
+            VoxalistAudioProcessor ref; // empty rack: the same oversampler path, no gate delay
+            ref.prepareToPlay (48000.0, 256);
+            loadSingleSlot (ref, MT::empty, {});
+            VoxalistPresets::setPlainValue (proc.getApvts(), "masterPower", 0.0f);
+            for (int blk = 0; blk < 20; ++blk) { b.clear(); proc.processBlock (b, noMidi); }
+            const int extra = latency - ref.getLatencySamples();
+            activeOffDiff = 0.0;
+            std::vector<float> refOut, dryOut;
+            juce::AudioBuffer<float> c (2, 256);
+            for (int blk = 0; blk < 30; ++blk)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float x = 0.3f * (float) std::sin (0.031 * (blk * 256 + i));
+                    b.setSample (0, i, x); b.setSample (1, i, x);
+                }
+                c.makeCopyOf (b);
+                proc.processBlock (b, noMidi);
+                ref.processBlock (c, noMidi);
+                for (int i = 0; i < 256; ++i) { dryOut.push_back (b.getSample (0, i)); refOut.push_back (c.getSample (0, i)); }
+            }
+            for (size_t k = 4000; k < dryOut.size(); ++k)
+                activeOffDiff = juce::jmax (activeOffDiff, (double) std::abs (dryOut[k] - refOut[k - (size_t) extra]));
+            return 10.0 * std::log10 ((po + 1.0e-30) / (pi + 1.0e-30));
+        };
+        int latOff = 0, latOn = 0;
+        double diffOff = 0.0, diffOn = 0.0;
+        const auto dbOff = onsetDb (false, latOff, diffOff), dbOn = onsetDb (true, latOn, diffOn);
+        check (latOn - latOff == 480 && dbOn > -0.5 && dbOn > dbOff + 1.0 && diffOn < 1.0e-6,
+               "Gate Lookahead adds exactly 10 ms latency (" + juce::String (latOn - latOff) + " samples), passes the onset's first ms at "
+               + juce::String (dbOn, 2) + " dB (" + juce::String (dbOff, 2) + " without), ACTIVE off stays aligned (" + juce::String (diffOn, 9) + ")");
+    }
+
+    // 9c. Global Mix 0% = the empty rack exactly (dry on the same oversampling + Lookahead delay);
+    //     EXT sidechain keys the Noise Gate and the compressors.
+    {
+        const auto mixZeroDiff = [&] (bool lookaheadGate)
+        {
+            VoxalistAudioProcessor proc, ref;
+            proc.prepareToPlay (48000.0, 256);
+            ref.prepareToPlay (48000.0, 256);
+            loadSingleSlot (proc, lookaheadGate ? MT::noiseGate : MT::busVca,
+                            { { "gateLaOn", 1.0f }, { "gateThresh", -20.0f }, { "busThresh", -30.0f } });
+            proc.setSlotModuleType (1, MT::blackFet);
+            VoxalistPresets::setPlainValue (proc.getApvts(), "masterMix", 0.0f);
+            loadSingleSlot (ref, MT::empty, {});
+            juce::AudioBuffer<float> a (2, 256), b (2, 256);
+            for (int blk = 0; blk < 60; ++blk) { a.clear(); b.clear(); proc.processBlock (a, noMidi); ref.processBlock (b, noMidi); } // Mix glide + latency fade
+            const int extra = proc.getLatencySamples() - ref.getLatencySamples();
+            std::vector<float> outA, outB;
+            for (int blk = 0; blk < 60; ++blk)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float x = 0.4f * (float) std::sin (0.021 * (blk * 256 + i)) * (float) std::sin (0.0007 * (blk * 256 + i));
+                    a.setSample (0, i, x); a.setSample (1, i, x);
+                }
+                b.makeCopyOf (a);
+                proc.processBlock (a, noMidi);
+                ref.processBlock (b, noMidi);
+                for (int i = 0; i < 256; ++i) { outA.push_back (a.getSample (0, i)); outB.push_back (b.getSample (0, i)); }
+            }
+            double worst = 0.0;
+            for (size_t k = 2000; k < outA.size(); ++k)
+                worst = juce::jmax (worst, (double) std::abs (outA[k] - outB[k - (size_t) extra]));
+            return std::make_pair (worst, extra);
+        };
+        const auto [compDiff, compExtra] = mixZeroDiff (false);
+        const auto [gateDiff, gateExtra] = mixZeroDiff (true);
+        check (compDiff < 1.0e-6 && gateDiff < 1.0e-6 && compExtra == 0 && gateExtra == 480,
+               "Global Mix 0% nulls against the empty rack, compressors and a Lookahead gate (max diff "
+               + juce::String (compDiff, 9) + " / " + juce::String (gateDiff, 9) + ")");
+
+        // EXT: quiet tone in, loud key only in the second half.
+        const auto keyed = [&] (MT type, std::initializer_list<std::pair<const char*, float>> overrides, bool ext)
+        {
+            VoxalistAudioProcessor proc;
+            auto layout = proc.getBusesLayout();
+            layout.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+            const bool ok = proc.setBusesLayout (layout);
+            proc.prepareToPlay (48000.0, 256);
+            loadSingleSlot (proc, type, overrides);
+            VoxalistPresets::setPlainValue (proc.getApvts(), "masterScSource", ext ? 1.0f : 0.0f);
+            juce::AudioBuffer<float> io (4, 256);
+            double first = 0.0, second = 0.0, inFirst = 0.0, inSecond = 0.0;
+            for (int blk = 0; blk < 300; ++blk)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    const int k = blk * 256 + i;
+                    const float x = 0.01f * (float) std::sin (0.05 * k);                     // -40 dBFS peak
+                    const float key = k >= 38400 ? 0.5f * (float) std::sin (0.031 * k) : 0.0f; // -6 dBFS
+                    io.setSample (0, i, x); io.setSample (1, i, x); io.setSample (2, i, key); io.setSample (3, i, key);
+                }
+                proc.processBlock (io, noMidi);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const int k = blk * 256 + i;
+                    const double x = 0.01 * std::sin (0.05 * k), y = io.getSample (0, i);
+                    if (k > 19200 && k < 38400) { first += y * y; inFirst += x * x; }
+                    if (k > 57600) { second += y * y; inSecond += x * x; }
+                }
+            }
+            return std::make_tuple (ok, 10.0 * std::log10 (first / inFirst), 10.0 * std::log10 (second / inSecond));
+        };
+        const auto [gateOk, gateClosed, gateOpen] = keyed (MT::noiseGate, { { "gateThresh", -30.0f }, { "gateRange", 40.0f }, { "gateStyle", 0.0f } }, true);
+        const auto [compOk, compQuiet, compDucked] = keyed (MT::busVca, { { "busThresh", -20.0f }, { "busRatio", 2.0f } }, true);
+        const auto [intOk, intQuiet, intLoud] = keyed (MT::busVca, { { "busThresh", -20.0f }, { "busRatio", 2.0f } }, false);
+        check (gateOk && compOk && intOk && gateClosed < -35.0 && std::abs (gateOpen) < 0.5
+                   && std::abs (compQuiet - compDucked) > 6.0 && std::abs (intQuiet - intLoud) < 0.5,
+               "EXT sidechain opens the gate only with the key (" + juce::String (gateClosed, 1) + " -> " + juce::String (gateOpen, 1)
+               + " dB) and ducks Bus VCA by the key (" + juce::String (compQuiet - compDucked, 1) + " dB; INT ignores it: "
+               + juce::String (intQuiet - intLoud, 2) + " dB)");
+    }
+
+    // 9d. Curve EQ band solo (headphones): a bell plays its own band, a low cut what it removes,
+    //     and switching solo off returns to the EQ output exactly.
+    {
+        const auto soloGainDb = [&] (int node, float hz)
+        {
+            VisualEQModule eq;
+            eq.prepare ({ 48000.0, 256, 2 });
+            VisualEQModule::Parameters vp;
+            vp.hpfHz = 120.0f;
+            vp.gainDb = { 0.0f, 0.0f, 6.0f, 0.0f, 0.0f };
+            eq.setParameters (vp);
+            eq.setSoloNode (node);
+            return measureSineGainDb ([&] (auto& b) { eq.process (b); }, 48000.0, hz, 0.1f);
+        };
+        const float bellIn = soloGainDb (3, 1000.0f), bellLow = soloGainDb (3, 100.0f), bellHigh = soloGainDb (3, 8000.0f);
+        const float cutIn = soloGainDb (0, 40.0f), cutOut = soloGainDb (0, 1000.0f);
+
+        VisualEQModule soloed, plain;
+        soloed.prepare ({ 48000.0, 256, 2 });
+        plain.prepare ({ 48000.0, 256, 2 });
+        VisualEQModule::Parameters vp;
+        vp.gainDb = { 2.0f, -3.0f, 4.0f, 1.0f, 2.0f };
+        soloed.setParameters (vp);
+        plain.setParameters (vp);
+        juce::AudioBuffer<float> a (2, 256), b (2, 256);
+        double offDiff = 0.0;
+        for (int blk = 0; blk < 80; ++blk)
+        {
+            soloed.setSoloNode (blk < 30 ? 2 : -1);
+            for (int i = 0; i < 256; ++i)
+            {
+                const float x = 0.2f * (float) (std::sin (0.07 * (blk * 256 + i)) + std::sin (0.9 * (blk * 256 + i)));
+                a.setSample (0, i, x); a.setSample (1, i, x);
+            }
+            b.makeCopyOf (a);
+            soloed.process (a);
+            plain.process (b);
+            if (blk > 40)
+                for (int i = 0; i < 256; ++i)
+                    offDiff = juce::jmax (offDiff, (double) std::abs (a.getSample (0, i) - b.getSample (0, i)));
+        }
+        check (std::abs (bellIn) < 0.5f && bellLow < -15.0f && bellHigh < -15.0f && cutIn > -3.0f && cutOut < -20.0f && offDiff < 1.0e-6,
+               "Curve EQ band solo: band 3 passes 1 kHz (" + juce::String (bellIn, 2) + " dB), rejects 100 Hz / 8 kHz ("
+               + juce::String (bellLow, 1) + " / " + juce::String (bellHigh, 1) + " dB); low cut plays what it removes ("
+               + juce::String (cutIn, 1) + " / " + juce::String (cutOut, 1) + " dB); solo off = EQ output (" + juce::String (offDiff, 9) + ")");
+    }
+
+    // 9e. Undo/Redo steps per gesture, A/B keeps two tones; neither touches session settings.
+    {
+        VoxalistAudioProcessor proc;
+        proc.prepareToPlay (48000.0, 256);
+        auto& apvts = proc.getApvts();
+        auto& session = proc.getEditSession();
+        const auto value = [&] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+        loadSingleSlot (proc, MT::visualEq, {});
+        session.commit();
+        VoxalistPresets::setPlainValue (apvts, "s1_veqB2G", -4.0f);  session.commit(); // gesture 1
+        VoxalistPresets::setPlainValue (apvts, "s1_veqB2G", 6.0f);   session.commit(); // gesture 2
+        VoxalistPresets::setPlainValue (apvts, "masterOversampling", 2.0f);
+        session.undo();
+        bool ok = std::abs (value ("s1_veqB2G") - (-4.0f)) < 0.05f && value ("masterOversampling") > 1.5f;
+        session.undo();
+        ok = ok && std::abs (value ("s1_veqB2G")) < 0.05f && ! session.canUndo();
+        session.redo(); session.redo();
+        ok = ok && std::abs (value ("s1_veqB2G") - 6.0f) < 0.05f && ! session.canRedo();
+
+        session.selectSide (1);                                                       // B starts as a copy of A
+        ok = ok && std::abs (value ("s1_veqB2G") - 6.0f) < 0.05f;
+        VoxalistPresets::setPlainValue (apvts, "s1_veqB2G", -9.0f);
+        session.selectSide (0);
+        ok = ok && std::abs (value ("s1_veqB2G") - 6.0f) < 0.05f;
+        session.selectSide (1);
+        ok = ok && std::abs (value ("s1_veqB2G") - (-9.0f)) < 0.05f && value ("masterOversampling") > 1.5f;
+        session.copyToOtherSide();                                                    // B -> A
+        session.selectSide (0);
+        ok = ok && std::abs (value ("s1_veqB2G") - (-9.0f)) < 0.05f;
+        check (ok, "Undo/Redo step per gesture and A/B keep two tones without touching session settings");
+    }
+
     // 10. ACTIVE off and host bypass are a latency-matched dry path; the ceiling is a hard guarantee.
     {
         const auto nullAgainstEmpty = [&] (bool hostBypass)
@@ -797,6 +1130,150 @@ int main()
         walk (*editor);
         check (buttons > 20 && grabbing == 0, "No editor button grabs keyboard focus on mouse click ("
                                               + juce::String (buttons) + " buttons, " + juce::String (grabbing) + " grabbing)");
+    }
+
+    // 13. Threadline ports (Tones, Redface, Weftline, Desk, Tape) at vocal levels.
+    {
+        VoxalistAudioProcessor proc;
+        proc.prepareToPlay (48000.0, 256);
+        const auto run = [&] (auto& b) { proc.processBlock (b, noMidi); };
+        const auto stats = [&] (MT t, std::initializer_list<std::pair<const char*, float>> o, double hz, float amp)
+        {
+            loadSingleSlot (proc, t, o);
+            return sineStats (run, 48000.0, hz, amp);
+        };
+
+        // Default settings change nothing audible on a small signal. Weftline's +0.2 dB is
+        // WetEQ's own stage-to-stage stereo bleed on an L = R source.
+        const auto tones = stats (MT::tones, {}, 1000.0, 0.01f).gainDb;
+        const auto redface = stats (MT::redface, {}, 1000.0, 0.01f).gainDb;
+        const auto weft = stats (MT::weftline, {}, 1000.0, 0.01f).gainDb;
+        const auto desk = stats (MT::desk, {}, 1000.0, 0.01f).gainDb;
+        const auto tape = stats (MT::tape, {}, 1000.0, 0.01f).gainDb;
+        check (std::abs (tones) < 0.02 && std::abs (redface) < 0.02 && std::abs (weft - 0.21) < 0.05
+                   && std::abs (desk) < 0.05 && std::abs (tape) < 0.1,
+               "Ported modules are level-neutral at defaults (Tones " + juce::String (tones, 3) + ", Redface "
+               + juce::String (redface, 3) + ", Weftline " + juce::String (weft, 3) + ", Desk " + juce::String (desk, 3)
+               + ", Tape " + juce::String (tape, 3) + " dB)");
+
+        // Redface's line amp, recalibrated to Voxalist's +22 dBu = 0 dBFS: 1073N spec <= 0.07% at +20 dBu.
+        const auto rf50 = stats (MT::redface, {}, 50.0, peakForDbu (20.0)).thdPct;
+        const auto rf1k = stats (MT::redface, {}, 1000.0, peakForDbu (20.0)).thdPct;
+        check (rf50 <= 0.07 && rf1k <= 0.07,
+               "Redface meets the 1073N line spec at +20 dBu (" + juce::String (rf50, 3) + "% at 50 Hz, " + juce::String (rf1k, 3) + "% at 1 kHz)");
+
+        // Regression: after a reset Redface used to play prepare()'s placeholder coefficients.
+        loadSingleSlot (proc, MT::redface, {});
+        sineStats (run, 48000.0, 1000.0, 0.01f);
+        loadSingleSlot (proc, MT::tape, {});
+        sineStats (run, 48000.0, 1000.0, 0.01f);
+        const auto rfAgain = stats (MT::redface, {}, 1000.0, 0.01f).gainDb;
+        check (std::abs (rfAgain) < 0.02, "Redface keeps its EQ across module switches and resets (" + juce::String (rfAgain, 3) + " dB)");
+
+        // Tape's record level is anchored to the vocal: Drive noon records -18 dBFS RMS at the A80 reference.
+        const auto tape0 = stats (MT::tape, { { "tapeDrive", 0.0f }, { "tapeComp", 0.0f } }, 1000.0, 0.1778f).thdPct;
+        const auto tape50 = stats (MT::tape, { { "tapeDrive", 50.0f }, { "tapeComp", 0.0f } }, 1000.0, 0.1778f).thdPct;
+        const auto tape100 = stats (MT::tape, { { "tapeDrive", 100.0f }, { "tapeComp", 0.0f } }, 1000.0, 0.1778f).thdPct;
+        check (tape0 < 0.15 && tape50 > 0.4 && tape50 < 1.0 && tape100 > 3.0,
+               "Tape Drive 0/50/100 on a nominal vocal: " + juce::String (tape0, 2) + " / " + juce::String (tape50, 2)
+               + " / " + juce::String (tape100, 2) + "% THD (A80 reference at noon)");
+
+        const auto deskThd = stats (MT::desk, {}, 1000.0, 0.1778f).thdPct;
+        check (deskThd > 0.2 && deskThd < 1.5, "Desk (Classic, 35%) colours a nominal vocal at " + juce::String (deskThd, 2) + "% THD");
+    }
+
+    // 10b. Mono tracks and automation. A rack in slot 1 only, 2x oversampling (the default).
+    {
+        const auto makeRack = [] (MT type, bool mono)
+        {
+            auto p = std::make_unique<VoxalistAudioProcessor>();
+            if (mono)
+            {
+                juce::AudioProcessor::BusesLayout l;
+                l.inputBuses.add (juce::AudioChannelSet::mono());
+                l.outputBuses.add (juce::AudioChannelSet::mono());
+                p->setBusesLayout (l);
+            }
+            for (int s = 0; s < VoxalistRack::numSlots; ++s)
+                p->setSlotModuleType (s, s == 0 ? type : MT::empty);
+            p->getApvts().getParameter ("masterCeiling")->setValueNotifyingHost (0.0f);
+            p->prepareToPlay (48000.0, 256);
+            return p;
+        };
+        // 120 Hz at -12 dBFS; returns the peak above 2 kHz (dBFS) over blocks [skip, blocks) while
+        // `move` runs per block. Phase and the measuring high-pass carry across calls.
+        struct Probe
+        {
+            double phase = 0.0;
+            juce::dsp::IIR::Filter<float> hp1 { juce::dsp::IIR::Coefficients<float>::makeHighPass (48000.0, 2000.0f, 0.54f) };
+            juce::dsp::IIR::Filter<float> hp2 { juce::dsp::IIR::Coefficients<float>::makeHighPass (48000.0, 2000.0f, 1.31f) };
+        };
+        const auto hfPeakDb = [] (VoxalistAudioProcessor& p, Probe& probe, int blocks, int skip, std::function<void (int)> move)
+        {
+            juce::AudioBuffer<float> buf (p.getTotalNumOutputChannels(), 256);
+            juce::MidiBuffer midi;
+            float peak = 0.0f;
+            for (int b = 0; b < blocks; ++b)
+            {
+                if (move) move (b);
+                for (int i = 0; i < 256; ++i)
+                {
+                    probe.phase += 120.0 / 48000.0;
+                    const auto x = 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * probe.phase);
+                    for (int c = 0; c < buf.getNumChannels(); ++c) buf.setSample (c, i, x);
+                }
+                p.processBlock (buf, midi);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const auto h = std::abs (probe.hp2.processSample (probe.hp1.processSample (buf.getSample (0, i))));
+                    if (b >= skip) peak = juce::jmax (peak, h);
+                }
+            }
+            return juce::Decibels::gainToDecibels (peak, -200.0f);
+        };
+
+        // Mono at 2x: the oversampler's spare channel must not reach stereo-linked detectors.
+        float worstMono = 0.0f;
+        for (auto t : { MT::classic160, MT::busVca })
+        {
+            auto st = makeRack (t, false), mo = makeRack (t, true);
+            const auto run = [] (VoxalistAudioProcessor& p)
+            {
+                return measureSineGainDb ([&p] (juce::AudioBuffer<float>& b)
+                {
+                    juce::AudioBuffer<float> io (p.getTotalNumOutputChannels(), b.getNumSamples());
+                    for (int c = 0; c < io.getNumChannels(); ++c) io.copyFrom (c, 0, b, 0, 0, b.getNumSamples());
+                    juce::MidiBuffer midi;
+                    p.processBlock (io, midi);
+                    for (int c = 0; c < b.getNumChannels(); ++c) b.copyFrom (c, 0, io, 0, 0, b.getNumSamples());
+                }, 48000.0, 1000.0f, 0.5f);
+            };
+            worstMono = juce::jmax (worstMono, std::abs (run (*st) - run (*mo)));
+        }
+        check (worstMono < 0.01f, "160 / Bus VCA compress a mono track exactly like dual-mono stereo at 2x ("
+                                      + juce::String (worstMono, 3) + " dB apart)");
+
+        // Automation: Redface Gain and Tape Age swept 0 -> 1 over ~300 ms in host blocks
+        // (they stepped at -25 dBFS before the knob glide and the always-written wow line).
+        float worstClick = -200.0f;
+        for (auto [type, id] : { std::pair<MT, const char*> { MT::redface, "rfGain" }, { MT::tape, "tapeAge" },
+                                 { MT::visualEq, "veqHpf" } })
+        {
+            auto p = makeRack (type, false);
+            auto* prm = p->getApvts().getParameter (VoxalistRack::slotParamId (0, id));
+            prm->setValueNotifyingHost (0.0f);
+            Probe probe;
+            const auto before = hfPeakDb (*p, probe, 150, 75, nullptr);
+            const auto moving = hfPeakDb (*p, probe, 80, 0, [prm] (int b) { prm->setValueNotifyingHost (juce::jmin (1.0f, (float) b / 56.0f)); });
+            const auto after = hfPeakDb (*p, probe, 150, 75, nullptr);
+            // A move only counts when it is louder than both settings at rest (Gain at +20 dB
+            // drives the line amp into its rails, which is steady distortion, not a click).
+            if (moving > juce::jmax (before, after) + 6.0f)
+                worstClick = juce::jmax (worstClick, moving);
+        }
+        check (worstClick < -60.0f, "Redface Gain, Tape Age and Curve EQ HPF automate without clicks (worst excess "
+                                        + (worstClick <= -199.0f ? juce::String ("none") : juce::String (worstClick, 1) + " dBFS")
+                                        + " above 2 kHz on a -12 dBFS 120 Hz tone)");
     }
 
 #if VOXALIST_ALLOCATION_SPY

@@ -4,7 +4,8 @@
 VoxalistAudioProcessor::VoxalistAudioProcessor()
     : AudioProcessor (BusesProperties()
                       .withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                      .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                      .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                      .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "VOXALIST_STATE", createParameterLayout()),
       rackEngine (*this, apvts)
 {
@@ -52,6 +53,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout VoxalistAudioProcessor::crea
         juce::ParameterID { "masterOversampling", 1 }, "Oversampling",
         juce::StringArray { "1x", "2x", "4x" }, 1));
 
+    // Global dry/wet: the dry path takes the rack's own oversampling + lookahead delay.
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "masterMix", 1 }, "Mix",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction (pctFormat)));
+
+    // EXT keys the Noise Gate and every compressor from the host's sidechain input.
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "masterScSource", 1 }, "Sidechain Source",
+        juce::StringArray { "INT", "EXT" }, 0));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "masterScGain", 1 }, "Sidechain Gain",
+        juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
+
     static constexpr std::array<int, VoxalistRack::numSlots> defaultSlotTypes {{
         (int) VoxalistRack::ModuleType::visualEq,
         (int) VoxalistRack::ModuleType::deEsser,
@@ -65,10 +81,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout VoxalistAudioProcessor::crea
 
     juce::NormalisableRange<float> scHpfRange (20.0f, 250.0f, 1.0f, 0.55f);
     juce::NormalisableRange<float> veqHpfRange (20.0f, 600.0f, 0.5f, 0.42f);
-    juce::NormalisableRange<float> veqB1Range (20.0f, 800.0f, 0.5f, 0.42f);
-    juce::NormalisableRange<float> veqB2Range (50.0f, 4000.0f, 1.0f, 0.40f);
-    juce::NormalisableRange<float> veqB3Range (250.0f, 12000.0f, 1.0f, 0.42f);
-    juce::NormalisableRange<float> veqB4Range (1000.0f, 20000.0f, 1.0f, 0.48f);
     juce::NormalisableRange<float> veqLpfRange (1500.0f, 20000.0f, 1.0f, 0.50f);
     juce::NormalisableRange<float> veqQRange (0.25f, 12.0f, 0.01f, 0.42f);
     juce::NormalisableRange<float> veqShelfQRange (0.25f, 10.0f, 0.01f, 0.45f);
@@ -100,49 +112,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout VoxalistAudioProcessor::crea
         params.push_back (std::make_unique<juce::AudioParameterBool> (
             pid ("veqHpf24"), slotLabel + "Curve EQ Low Cut 24dB", true));
 
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB1F"), slotLabel + "Curve EQ Band 1 Freq", veqB1Range, 110.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (hzFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB1G"), slotLabel + "Curve EQ Band 1 Gain", juce::NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB1Q"), slotLabel + "Curve EQ Band 1 Q", veqShelfQRange, 0.75f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (qFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterBool> (
-            pid ("veqB1Shelf"), slotLabel + "Curve EQ Band 1 Shelf", true));
-
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB2F"), slotLabel + "Curve EQ Band 2 Freq", veqB2Range, 320.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (hzFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB2G"), slotLabel + "Curve EQ Band 2 Gain", juce::NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB2Q"), slotLabel + "Curve EQ Band 2 Q", veqQRange, 1.40f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (qFormat)));
-
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB3F"), slotLabel + "Curve EQ Band 3 Freq", veqB3Range, 2800.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (hzFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB3G"), slotLabel + "Curve EQ Band 3 Gain", juce::NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB3Q"), slotLabel + "Curve EQ Band 3 Q", veqQRange, 1.20f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (qFormat)));
-
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB4F"), slotLabel + "Curve EQ Band 4 Freq", veqB4Range, 10000.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (hzFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB4G"), slotLabel + "Curve EQ Band 4 Gain", juce::NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("veqB4Q"), slotLabel + "Curve EQ Band 4 Q", veqShelfQRange, 0.75f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (qFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterBool> (
-            pid ("veqB4Shelf"), slotLabel + "Curve EQ Band 4 Shelf", true));
+        for (size_t b = 0; b < CurveEq::bands.size(); ++b)
+        {
+            const auto& spec = CurveEq::bands[b];
+            const auto band = "Curve EQ Band " + juce::String ((int) b + 1);
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid (CurveEq::freqIds[b + 1]), slotLabel + band + " Freq",
+                juce::NormalisableRange<float> (spec.minHz, spec.maxHz, spec.maxHz > 1000.0f ? 1.0f : 0.5f, spec.skew), spec.defaultHz,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (hzFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid (CurveEq::gainIds[b + 1]), slotLabel + band + " Gain", juce::NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid (CurveEq::qIds[b + 1]), slotLabel + band + " Q", spec.shelf ? veqShelfQRange : veqQRange, spec.defaultQ,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (qFormat)));
+            if (const auto* shelfId = CurveEq::shelfIdFor ((int) b))
+            {
+                params.push_back (std::make_unique<juce::AudioParameterBool> (
+                    pid (shelfId), slotLabel + band + " Shelf", true));
+            }
+        }
 
         params.push_back (std::make_unique<juce::AudioParameterFloat> (
             pid ("veqLpf"), slotLabel + "Curve EQ High Cut", veqLpfRange, 20000.0f,
@@ -333,16 +322,131 @@ juce::AudioProcessorValueTreeState::ParameterLayout VoxalistAudioProcessor::crea
             pid ("geqOut"), slotLabel + "10-Band Output", juce::NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f,
             juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
 
-        // --- Threadline Noise Gate ---
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("gateAmount"), slotLabel + "Gate Amount", juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), 35.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (pctFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("gateHold"), slotLabel + "Gate Hold", juce::NormalisableRange<float> (5.0f, 250.0f, 1.0f, 0.55f), 45.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (msFormat)));
-        params.push_back (std::make_unique<juce::AudioParameterFloat> (
-            pid ("gateDecay"), slotLabel + "Gate Decay", juce::NormalisableRange<float> (60.0f, 1800.0f, 5.0f, 0.50f), 420.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction (msFormat)));
+        // --- Noise Gate (Pro-G control surface; ranges as Pro-G except Threshold reaches -80) ---
+        {
+            const auto skewed = [] (float lo, float hi, float interval, float centre)
+            {
+                juce::NormalisableRange<float> r (lo, hi, interval);
+                r.setSkewForCentre (centre);
+                return r;
+            };
+            const auto offBelow = [hzFormat] (float v, int n) { return v <= 20.5f ? juce::String ("Off") : hzFormat (v, n); };
+            const auto offAbove = [hzFormat] (float v, int n) { return v >= 19500.0f ? juce::String ("Off") : hzFormat (v, n); };
+            params.push_back (std::make_unique<juce::AudioParameterChoice> (
+                pid ("gateStyle"), slotLabel + "Gate Style", juce::StringArray { "Classic", "Clean", "Vocal" }, 1));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateThresh"), slotLabel + "Gate Threshold", juce::NormalisableRange<float> (-80.0f, 0.0f, 0.1f), -40.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateRatio"), slotLabel + "Gate Ratio", skewed (1.0f, 100.0f, 0.01f, 5.0f), 5.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (ratioFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateRange"), slotLabel + "Gate Range", skewed (0.0f, 100.0f, 0.1f, 30.0f), 40.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateKnee"), slotLabel + "Gate Knee", juce::NormalisableRange<float> (0.0f, 30.0f, 0.1f), 0.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (dBFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateAttack"), slotLabel + "Gate Attack", skewed (0.0f, 1000.0f, 0.01f, 5.0f), 1.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (msFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateHold"), slotLabel + "Gate Hold", skewed (0.0f, 250.0f, 0.1f, 30.0f), 25.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (msFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateRelease"), slotLabel + "Gate Release", skewed (1.0f, 5000.0f, 0.1f, 250.0f), 300.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (msFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterBool> (
+                pid ("gateLaOn"), slotLabel + "Gate Lookahead On", false));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateLookahead"), slotLabel + "Gate Lookahead", juce::NormalisableRange<float> (0.0f, 10.0f, 0.01f), 2.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (msFormat)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateScHpf"), slotLabel + "Gate SC High Pass", skewed (20.0f, 2000.0f, 1.0f, 200.0f), 80.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (offBelow)));
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid ("gateScLpf"), slotLabel + "Gate SC Low Pass", skewed (1000.0f, 20000.0f, 10.0f, 6000.0f), 20000.0f,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (offAbove)));
+            params.push_back (std::make_unique<juce::AudioParameterBool> (
+                pid ("gateAudition"), slotLabel + "Gate SC Audition", false));
+        }
+
+        // --- Ported from Threadline: ranges, skews and defaults as there. ---
+        const auto dbRange = [] (float lo, float hi)
+        {
+            juce::NormalisableRange<float> r (lo, hi, 0.1f);
+            r.setSkewForCentre (0.0f);
+            return r;
+        };
+        const auto addFloat = [&] (const char* suffix, const juce::String& name, juce::NormalisableRange<float> range,
+                                   float def, std::function<juce::String (float, int)> format)
+        {
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                pid (suffix), slotLabel + name, range, def,
+                juce::AudioParameterFloatAttributes().withStringFromValueFunction (std::move (format))));
+        };
+
+        // Tones
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pid ("tonesModel"), slotLabel + "Tones Model", juce::StringArray { "Smooth", "Focus" }, 0));
+        addFloat ("tonesLow", "Tones Low", dbRange (-12.0f, 12.0f), 0.0f, dBFormat);
+        addFloat ("tonesMid", "Tones Mid", dbRange (-12.0f, 12.0f), 0.0f, dBFormat);
+        addFloat ("tonesHigh", "Tones High", dbRange (-12.0f, 12.0f), 0.0f, dBFormat);
+        addFloat ("tonesPresence", "Tones Presence", dbRange (-12.0f, 12.0f), 0.0f, dBFormat);
+        addFloat ("tonesVolume", "Tones Volume", dbRange (-24.0f, 12.0f), 0.0f, dBFormat);
+
+        // Redface (Neve 1073)
+        addFloat ("rfGain", "Redface Gain", juce::NormalisableRange<float> (-20.0f, 20.0f, 0.1f), 0.0f, dBFormat);
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pid ("rfLowFreq"), slotLabel + "Redface Low Freq", juce::StringArray { "35 Hz", "60 Hz", "110 Hz", "220 Hz" }, 1));
+        addFloat ("rfLowGain", "Redface Low Gain", juce::NormalisableRange<float> (-16.0f, 16.0f, 0.1f), 0.0f, dBFormat);
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pid ("rfMidFreq"), slotLabel + "Redface Mid Freq",
+            juce::StringArray { "360 Hz", "700 Hz", "1.6 kHz", "3.2 kHz", "4.8 kHz", "7.2 kHz" }, 2));
+        addFloat ("rfMidGain", "Redface Mid Gain", juce::NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f, dBFormat);
+        addFloat ("rfHighGain", "Redface High Gain", juce::NormalisableRange<float> (-16.0f, 16.0f, 0.1f), 0.0f, dBFormat);
+        params.push_back (std::make_unique<juce::AudioParameterBool> (pid ("rfHpfOn"), slotLabel + "Redface HPF On", false));
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pid ("rfHpfFreq"), slotLabel + "Redface HPF Freq", juce::StringArray { "50 Hz", "80 Hz", "160 Hz", "300 Hz" }, 0));
+
+        // Weftline (WetEQ): HPF/LPF read OFF at their travel extreme, where they leave the circuit.
+        const auto offBelow = [hzFormat] (float v, int n) { return v <= 20.0f ? juce::String ("OFF") : hzFormat (v, n); };
+        const auto offAbove = [hzFormat] (float v, int n) { return v >= 20000.0f ? juce::String ("OFF") : hzFormat (v, n); };
+        addFloat ("weftGain", "Weftline Drive", juce::NormalisableRange<float> (-20.0f, 20.0f, 0.1f), 0.0f, dBFormat);
+        addFloat ("weftHpf", "Weftline HPF", juce::NormalisableRange<float> (20.0f, 2000.0f, 1.0f, 0.289f), 20.0f, offBelow);
+        addFloat ("weftLpf", "Weftline LPF", juce::NormalisableRange<float> (2000.0f, 20000.0f, 1.0f, 0.486f), 20000.0f, offAbove);
+        addFloat ("weftLowFreq", "Weftline Low Freq", juce::NormalisableRange<float> (30.0f, 600.0f, 1.0f, 0.408f), 134.0f, hzFormat);
+        addFloat ("weftLow", "Weftline Low", juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, dBFormat);
+        addFloat ("weftLmfFreq", "Weftline Lo Mid Freq", juce::NormalisableRange<float> (100.0f, 4000.0f, 1.0f, 0.348f), 632.0f, hzFormat);
+        addFloat ("weftLmf", "Weftline Lo Mid", juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, dBFormat);
+        addFloat ("weftHmfFreq", "Weftline Hi Mid Freq", juce::NormalisableRange<float> (400.0f, 10000.0f, 1.0f, 0.387f), 2000.0f, hzFormat);
+        addFloat ("weftHmf", "Weftline Hi Mid", juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, dBFormat);
+        addFloat ("weftHighFreq", "Weftline High Freq", juce::NormalisableRange<float> (1500.0f, 22000.0f, 1.0f, 0.440f), 5745.0f, hzFormat);
+        addFloat ("weftHigh", "Weftline High", juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, dBFormat);
+
+        // Desk
+        addFloat ("deskAmount", "Desk Amount", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 35.0f, pctFormat);
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pid ("deskStyle"), slotLabel + "Desk Style", juce::StringArray { "Subtle", "Classic", "Hot" }, 1));
+
+        // Tape: one option switch, named for the machine in use (A800 NAB/CCIR record EQ,
+        // or the Tascam 244's dbx).
+        addFloat ("tapeDrive", "Tape Drive", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pctFormat);
+        addFloat ("tapeComp", "Tape Compression", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 25.0f, pctFormat);
+        addFloat ("tapeTone", "Tape Tone", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 60.0f, pctFormat);
+        addFloat ("tapeAge", "Tape Age", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pctFormat);
+        addFloat ("tapeMix", "Tape Mix", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pctFormat);
+        addFloat ("tapeVolume", "Tape Volume", juce::NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f, pctFormat);
+        auto tapeType = std::make_unique<juce::AudioParameterChoice> (
+            pid ("tapeType"), slotLabel + "Tape Type", juce::StringArray { "Studio", "Cassette" }, 0);
+        const auto* typeForText = tapeType.get();
+        params.push_back (std::move (tapeType));
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            pid ("tapeOption"), slotLabel + "Tape EQ / DBX", juce::StringArray { "NAB", "CCIR" }, 0,
+            juce::AudioParameterChoiceAttributes{}.withStringFromValueFunction ([typeForText] (int index, int)
+            {
+                return typeForText->getIndex() == 0 ? juce::String (index == 0 ? "NAB" : "CCIR")
+                                                    : juce::String (index == 0 ? "Off" : "DBX");
+            })));
     }
 
     return { params.begin(), params.end() };
@@ -354,6 +458,8 @@ void VoxalistAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     spec.sampleRate = sampleRate;
     spec.maximumBlockSize = static_cast<juce::uint32> (juce::jmax (1, samplesPerBlock));
     spec.numChannels = static_cast<juce::uint32> (juce::jmax (1, getTotalNumOutputChannels()));
+    keyScratch.setSize (2, (int) spec.maximumBlockSize);
+    keyScratch.clear();
     rackEngine.prepare (spec);
 }
 
@@ -369,6 +475,12 @@ bool VoxalistAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
     {
         return false;
+    }
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto key = layouts.getChannelSet (true, 1);
+        if (! key.isDisabled() && key != juce::AudioChannelSet::mono() && key != juce::AudioChannelSet::stereo())
+            return false;
     }
     return in == out || (in == juce::AudioChannelSet::mono() && out == juce::AudioChannelSet::stereo());
 }
@@ -390,6 +502,19 @@ void VoxalistAudioProcessor::runRack (juce::AudioBuffer<float>& buffer, bool byp
     const auto totalIn = getTotalNumInputChannels();
     const auto totalOut = getTotalNumOutputChannels();
 
+    // Copy the sidechain out first: its channels share the buffer with the main bus
+    // (a mono main input puts the key on output channel 1).
+    juce::AudioBuffer<float>* key = nullptr;
+    if (auto* scBus = getBus (true, 1); scBus != nullptr && scBus->isEnabled() && scBus->getNumberOfChannels() > 0)
+    {
+        const auto scBuffer = getBusBuffer (buffer, true, 1);
+        const int n = juce::jmin (buffer.getNumSamples(), keyScratch.getNumSamples());
+        for (int ch = 0; ch < 2; ++ch)
+            keyScratch.copyFrom (ch, 0, scBuffer, juce::jmin (ch, scBuffer.getNumChannels() - 1), 0, n);
+        keyView.setDataToReferTo (keyScratch.getArrayOfWritePointers(), 2, n);
+        key = &keyView;
+    }
+
     if (totalIn == 1 && totalOut >= 2 && buffer.getNumChannels() >= 2)
     {
         buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
@@ -399,7 +524,8 @@ void VoxalistAudioProcessor::runRack (juce::AudioBuffer<float>& buffer, bool byp
         buffer.clear (ch, 0, buffer.getNumSamples());
     }
 
-    rackEngine.process (buffer, bypassed);
+    auto main = getBusBuffer (buffer, false, 0);
+    rackEngine.process (main, bypassed, key);
 }
 
 int VoxalistAudioProcessor::getNumPrograms()
@@ -439,6 +565,7 @@ VoxalistRack::ModuleType VoxalistAudioProcessor::getSlotType (int slotIndex) con
 
 void VoxalistAudioProcessor::setSlotModuleType (int slotIndex, VoxalistRack::ModuleType newType)
 {
+    clearCurveEqSolos(); // a solo must never land on a different module
     if (slotIndex < 0 || slotIndex >= VoxalistRack::numSlots)
     {
         return;
@@ -453,6 +580,7 @@ void VoxalistAudioProcessor::setSlotModuleType (int slotIndex, VoxalistRack::Mod
 
 void VoxalistAudioProcessor::swapSlots (int slotA, int slotB)
 {
+    clearCurveEqSolos(); // a solo must never land on a different module
     if (slotA == slotB
         || slotA < 0 || slotA >= VoxalistRack::numSlots
         || slotB < 0 || slotB >= VoxalistRack::numSlots)
@@ -477,6 +605,7 @@ void VoxalistAudioProcessor::swapSlots (int slotA, int slotB)
 
 void VoxalistAudioProcessor::moveSlotInRack (int fromSlot, int toSlot)
 {
+    clearCurveEqSolos(); // a solo must never land on a different module
     if (fromSlot == toSlot
         || fromSlot < 0 || fromSlot >= VoxalistRack::numSlots
         || toSlot < 0 || toSlot >= VoxalistRack::numSlots)
@@ -533,62 +662,9 @@ void VoxalistAudioProcessor::moveSlotInRack (int fromSlot, int toSlot)
     }
 }
 
-bool VoxalistAudioProcessor::duplicateSlot (int sourceSlot)
-{
-    if (sourceSlot < 0 || sourceSlot >= VoxalistRack::numSlots)
-    {
-        return false;
-    }
-    if (getSlotType (sourceSlot) == VoxalistRack::ModuleType::empty)
-    {
-        return false;
-    }
-
-    int emptySlot = -1;
-    for (int s = sourceSlot + 1; s < VoxalistRack::numSlots; ++s)
-    {
-        if (getSlotType (s) == VoxalistRack::ModuleType::empty)
-        {
-            emptySlot = s;
-            break;
-        }
-    }
-    if (emptySlot < 0)
-    {
-        for (int s = 0; s < sourceSlot; ++s)
-        {
-            if (getSlotType (s) == VoxalistRack::ModuleType::empty)
-            {
-                emptySlot = s;
-                break;
-            }
-        }
-    }
-    if (emptySlot < 0)
-    {
-        return false;
-    }
-
-    const auto& suffixes = VoxalistRack::allSlotSuffixes();
-    for (size_t p = 0; p < suffixes.size(); ++p)
-    {
-        auto* srcParam = apvts.getParameter (VoxalistRack::slotParamId (sourceSlot, suffixes[p]));
-        auto* dstParam = apvts.getParameter (VoxalistRack::slotParamId (emptySlot, suffixes[p]));
-        if (srcParam != nullptr && dstParam != nullptr)
-        {
-            dstParam->setValueNotifyingHost (srcParam->getValue());
-        }
-    }
-
-    if (emptySlot > sourceSlot + 1)
-    {
-        moveSlotInRack (emptySlot, sourceSlot + 1);
-    }
-    return true;
-}
-
 void VoxalistAudioProcessor::clearSlot (int slotIndex)
 {
+    clearCurveEqSolos(); // a solo must never land on a different module
     if (slotIndex < 0 || slotIndex >= VoxalistRack::numSlots)
     {
         return;
@@ -598,6 +674,7 @@ void VoxalistAudioProcessor::clearSlot (int slotIndex)
 
 void VoxalistAudioProcessor::resetSlotParameters (int slotIndex)
 {
+    clearCurveEqSolos(); // a solo must never land on a different module
     if (slotIndex < 0 || slotIndex >= VoxalistRack::numSlots)
     {
         return;
@@ -626,7 +703,7 @@ void VoxalistAudioProcessor::setStateInformation (const void* data, int sizeInBy
             auto tree = juce::ValueTree::fromXml (*xml);
             const auto name = tree.getProperty ("presetName").toString();
             const int factoryIndex = tree.getProperty ("factoryIndex", -1);
-            apvts.replaceState (tree);
+            VoxalistPresets::replaceState (apvts, tree);
             presetManager.restoreIdentity (name, factoryIndex);
         }
     }

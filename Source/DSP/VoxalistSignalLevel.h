@@ -11,6 +11,7 @@
 // converter clip (0 dBFS) at +22 dBu (9.75 V RMS = 13.79 V peak).
 namespace VoxalistSignalLevel
 {
+    inline constexpr float nominalRmsLinear = 0.12589254f; // -18 dBFS RMS = 0 VU = +4 dBu
     inline constexpr float voltsPerDigitalUnit = 13.79f;   // +22 dBu peak at 0 dBFS
     inline constexpr float digitalUnitsPerVolt = 1.0f / voltsPerDigitalUnit;
 

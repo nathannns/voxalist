@@ -6,31 +6,21 @@
 #include "../PluginProcessor.h"
 #include "VoxalistLookAndFeel.h"
 
-// FabFilter Pro-Q 2 / Waves Renaissance Channel-inspired interactive 6-band
-// Graphical Parametric EQ & Pre/Post Real-Time Spectrum Analyzer.
+// FabFilter Pro-Q 2 / Waves Renaissance Channel-inspired interactive Curve EQ
+// (low cut + 5 bands + high cut, see CurveEq) & Pre/Post Real-Time Spectrum Analyzer.
 class VisualEQEditor final : public juce::Component
 {
 public:
-    enum BandIndex : int
-    {
-        lowCut = 0,
-        band1  = 1,
-        band2  = 2,
-        band3  = 3,
-        band4  = 4,
-        highCut = 5
-    };
+    static constexpr int lowCut = CurveEq::lowCut, highCut = CurveEq::highCut;
 
     VisualEQEditor (VoxalistAudioProcessor& proc, int slotIdx)
         : processor (proc), apvts (proc.getApvts()), slotIndex (slotIdx)
     {
-        static constexpr std::array<const char*, 6> tabNames {{
-            "LC", "1", "2", "3", "4", "HC"
-        }};
-
-        for (int i = 0; i < 6; ++i)
+        VoxalistColours::applyStripStyle (*this, VoxalistRack::ModuleType::visualEq);
+        for (int i = 0; i < CurveEq::numNodes; ++i)
         {
-            auto tab = std::make_unique<RackToggleButton> (tabNames[(size_t) i], colourForNode (i));
+            const juce::String name = i == lowCut ? "LC" : i == highCut ? "HC" : CurveEq::labels[(size_t) i];
+            auto tab = std::make_unique<RackToggleButton> (name, colourForNode (i));
             tab->setClickingTogglesState (false);
             tab->onClick = [this, i] { selectBand (i); };
             addAndMakeVisible (*tab);
@@ -45,7 +35,9 @@ public:
         outAttach = attachControlWithReset (apvts, VoxalistRack::slotParamId (slotIndex, "veqOut"), outSlider);
 
         addAndMakeVisible (shapeToggle);
-        selectBand (BandIndex::band3);
+        addAndMakeVisible (soloButton);
+        soloButton.onClick = [this] { processor.setCurveEqSolo (slotIndex, soloButton.getToggleState() ? selectedNode : -1); };
+        selectBand (3);
     }
 
     ~VisualEQEditor() override
@@ -61,13 +53,14 @@ public:
     {
         rtaEngine.updateFromFifo (processor.getRackEngine().getSlotSpectrumFifo (slotIndex),
                                   processor.getRackEngine().getHostSampleRate());
+        soloButton.setToggleState (processor.getCurveEqSolo (slotIndex) >= 0, juce::dontSendNotification);
         repaint (graphBounds.expanded (2));
     }
 
     void selectBand (int nodeIdx)
     {
-        selectedNode = juce::jlimit (0, 5, nodeIdx);
-        for (int i = 0; i < 6; ++i)
+        selectedNode = juce::jlimit (0, highCut, nodeIdx);
+        for (int i = 0; i < CurveEq::numNodes; ++i)
         {
             bandTabs[(size_t) i]->setToggleState (i == selectedNode, juce::dontSendNotification);
         }
@@ -82,68 +75,30 @@ public:
         gainSlider.setColour (juce::Slider::rotarySliderFillColourId, col);
         qSlider.setColour (juce::Slider::rotarySliderFillColourId, col);
         shapeToggle.setActiveColour (col);
+        soloButton.setActiveColour (col);
+        if (processor.getCurveEqSolo (slotIndex) >= 0) // solo follows the selected band
+            processor.setCurveEqSolo (slotIndex, selectedNode);
 
         const auto id = [this] (const char* s) { return VoxalistRack::slotParamId (slotIndex, s); };
-
-        switch (selectedNode)
+        const bool isBand = CurveEq::isBand (selectedNode);
+        freqAttach = attachControlWithReset (apvts, id (freqSuffixFor (selectedNode)), freqSlider);
+        if (isBand)
         {
-            case lowCut:
-                freqAttach = attachControlWithReset (apvts, id ("veqHpf"), freqSlider);
-                gainSlider.setVisible (false);
-                qSlider.setVisible (false);
-                shapeToggle.setVisible (true);
-                shapeToggle.setButtonText ("24 dB/OCT");
-                shapeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, id ("veqHpf24"), shapeToggle);
-                break;
+            gainAttach = attachControlWithReset (apvts, id (gainSuffixFor (selectedNode)), gainSlider);
+            qAttach    = attachControlWithReset (apvts, id (CurveEq::qIds[(size_t) selectedNode]), qSlider);
+        }
+        gainSlider.setVisible (isBand);
+        qSlider.setVisible (isBand);
 
-            case band1:
-                freqAttach = attachControlWithReset (apvts, id ("veqB1F"), freqSlider);
-                gainAttach = attachControlWithReset (apvts, id ("veqB1G"), gainSlider);
-                qAttach    = attachControlWithReset (apvts, id ("veqB1Q"), qSlider);
-                gainSlider.setVisible (true);
-                qSlider.setVisible (true);
-                shapeToggle.setVisible (true);
-                shapeToggle.setButtonText ("LOW SHELF");
-                shapeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, id ("veqB1Shelf"), shapeToggle);
-                break;
-
-            case band2:
-                freqAttach = attachControlWithReset (apvts, id ("veqB2F"), freqSlider);
-                gainAttach = attachControlWithReset (apvts, id ("veqB2G"), gainSlider);
-                qAttach    = attachControlWithReset (apvts, id ("veqB2Q"), qSlider);
-                gainSlider.setVisible (true);
-                qSlider.setVisible (true);
-                shapeToggle.setVisible (false);
-                break;
-
-            case band3:
-                freqAttach = attachControlWithReset (apvts, id ("veqB3F"), freqSlider);
-                gainAttach = attachControlWithReset (apvts, id ("veqB3G"), gainSlider);
-                qAttach    = attachControlWithReset (apvts, id ("veqB3Q"), qSlider);
-                gainSlider.setVisible (true);
-                qSlider.setVisible (true);
-                shapeToggle.setVisible (false);
-                break;
-
-            case band4:
-                freqAttach = attachControlWithReset (apvts, id ("veqB4F"), freqSlider);
-                gainAttach = attachControlWithReset (apvts, id ("veqB4G"), gainSlider);
-                qAttach    = attachControlWithReset (apvts, id ("veqB4Q"), qSlider);
-                gainSlider.setVisible (true);
-                qSlider.setVisible (true);
-                shapeToggle.setVisible (true);
-                shapeToggle.setButtonText ("HIGH SHELF");
-                shapeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, id ("veqB4Shelf"), shapeToggle);
-                break;
-
-            case highCut:
-                freqAttach = attachControlWithReset (apvts, id ("veqLpf"), freqSlider);
-                gainSlider.setVisible (false);
-                qSlider.setVisible (false);
-                shapeToggle.setVisible (true);
-                shapeToggle.setButtonText ("24 dB/OCT");
-                shapeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, id ("veqLpf24"), shapeToggle);
-                break;
+        // Cuts switch slope, bands 1 and 5 switch to shelves, bands 2-4 have no switch.
+        const char* switchId = selectedNode == lowCut  ? "veqHpf24"
+                             : selectedNode == highCut ? "veqLpf24"
+                             : CurveEq::shelfIdFor (selectedNode - 1);
+        shapeToggle.setVisible (switchId != nullptr);
+        if (switchId != nullptr)
+        {
+            shapeToggle.setButtonText (! isBand ? "24 dB/OCT" : selectedNode == 1 ? "LOW SHELF" : "HIGH SHELF");
+            shapeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, id (switchId), shapeToggle);
         }
 
         resized();
@@ -198,7 +153,7 @@ public:
         const float hz = xToHz (juce::jlimit (gf.getX(), gf.getRight(), e.position.x), gf);
         const float db = yToDb (juce::jlimit (gf.getY(), gf.getBottom(), e.position.y), gf);
 
-        if (e.mods.isAltDown() && draggingNode >= band1 && draggingNode <= band4)
+        if (e.mods.isAltDown() && CurveEq::isBand (draggingNode))
         {
             // Alt-drag adjusts Q vertically just like Pro-Q 2.
             const float normQ = juce::jlimit (0.0f, 1.0f, 1.0f - (e.position.y - gf.getY()) / gf.getHeight());
@@ -210,7 +165,7 @@ public:
         else
         {
             setPlain (freqSuffixFor (draggingNode), hz);
-            if (draggingNode >= band1 && draggingNode <= band4)
+            if (CurveEq::isBand (draggingNode))
             {
                 setPlain (gainSuffixFor (draggingNode), db);
             }
@@ -244,7 +199,7 @@ public:
         }
 
         const int hit = hitTestNode (e.position);
-        if (hit >= band1 && hit <= band4)
+        if (CurveEq::isBand (hit))
         {
             setPlain (gainSuffixFor (hit), 0.0f);
         }
@@ -262,7 +217,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
         int target = hoveredNode >= 0 ? hoveredNode : selectedNode;
-        if (! graphBounds.toFloat().contains (e.position) || target < band1 || target > band4)
+        if (! graphBounds.toFloat().contains (e.position) || ! CurveEq::isBand (target))
         {
             return;
         }
@@ -280,14 +235,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto frame = getLocalBounds().toFloat();
-        const auto [topCol, botCol] = VoxalistColours::cardGradientFor (VoxalistRack::ModuleType::visualEq);
-        juce::ColourGradient bgGrad (topCol, 0.0f, 0.0f, botCol, 0.0f, frame.getHeight(), false);
-        g.setGradientFill (bgGrad);
+        g.setColour (VoxalistColours::faceOf (*this));
         g.fillRect (frame);
-        g.setColour (VoxalistColours::inkDark.withAlpha (0.50f));
+        g.setColour (VoxalistColours::inkOf (*this).withAlpha (0.50f));
         g.drawRect (frame, 1.2f);
 
-        g.setColour (VoxalistColours::inkDark);
+        g.setColour (VoxalistColours::inkOf (*this));
         g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
         g.drawText ("Curve EQ", 18, 8, 160, 24, juce::Justification::centredLeft, false);
 
@@ -310,11 +263,11 @@ public:
             drawEqCurvesAndHandles (g, gf);
         }
 
-        g.setColour (VoxalistColours::inkDark.withAlpha (0.60f));
+        g.setColour (VoxalistColours::inkOf (*this).withAlpha (0.60f));
         g.drawRect (gf, 1.1f);
 
         // Control labels in bottom precision strip.
-        g.setColour (VoxalistColours::inkDark);
+        g.setColour (VoxalistColours::inkOf (*this));
         g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
         drawLabelAbove (g, freqSlider, "FREQUENCY");
         if (gainSlider.isVisible()) drawLabelAbove (g, gainSlider, "GAIN");
@@ -334,8 +287,8 @@ public:
         bottomBar.removeFromTop (14); // room for knob titles
 
         const int tabGap = 4;
-        const int tabW = juce::jmin (98, (tabStrip.getWidth() - tabGap * 5) / 6);
-        for (int i = 0; i < 6; ++i)
+        const int tabW = juce::jmin (98, (tabStrip.getWidth() - tabGap * (CurveEq::numNodes - 1)) / CurveEq::numNodes);
+        for (int i = 0; i < CurveEq::numNodes; ++i)
         {
             bandTabs[(size_t) i]->setBounds (tabStrip.getX() + i * (tabW + tabGap), tabStrip.getY(), tabW, 22);
         }
@@ -345,24 +298,13 @@ public:
         const int knobH = bottomBar.getHeight();
         outSlider.setBounds (bottomBar.getRight() - knobW, bottomBar.getY(), knobW, knobH);
 
-        int cx = bottomBar.getX() + 6;
-        freqSlider.setBounds (cx, bottomBar.getY(), knobW, knobH);
-        cx += knobW + 14;
-
-        if (gainSlider.isVisible())
-        {
-            gainSlider.setBounds (cx, bottomBar.getY(), knobW, knobH);
-            cx += knobW + 14;
-        }
-        if (qSlider.isVisible())
-        {
-            qSlider.setBounds (cx, bottomBar.getY(), knobW, knobH);
-            cx += knobW + 16;
-        }
-        if (shapeToggle.isVisible())
-        {
-            shapeToggle.setBounds (cx, bottomBar.getY() + 26, 98, 26);
-        }
+        // Fixed slots, whichever node is selected: cuts just hide GAIN and Q, nothing shifts.
+        const int x0 = bottomBar.getX() + 6;
+        freqSlider.setBounds (x0, bottomBar.getY(), knobW, knobH);
+        gainSlider.setBounds (x0 + (knobW + 14), bottomBar.getY(), knobW, knobH);
+        qSlider.setBounds (x0 + (knobW + 14) * 2, bottomBar.getY(), knobW, knobH);
+        shapeToggle.setBounds (x0 + (knobW + 14) * 3 + 2, bottomBar.getY() + 26, 98, 26);
+        soloButton.setBounds (shapeToggle.getRight() + 10, bottomBar.getY() + 26, 36, 26);
     }
 
 private:
@@ -370,16 +312,7 @@ private:
 
     static juce::Colour colourForNode (int idx) noexcept
     {
-        switch (idx)
-        {
-            case lowCut:  return juce::Colour (0xff9fb0c7);
-            case band1:   return juce::Colour (0xfff07868);
-            case band2:   return juce::Colour (0xfff0be5b);
-            case band3:   return juce::Colour (0xff5cd69a);
-            case band4:   return juce::Colour (0xff5ec4f5);
-            case highCut: return juce::Colour (0xff9fb0c7);
-            default:      return VoxalistColours::eqCyan;
-        }
+        return juce::Colour (CurveEq::colours[(size_t) juce::jlimit (0, highCut, idx)]);
     }
 
     static float hzToX (float hz, juce::Rectangle<float> r) noexcept
@@ -409,11 +342,12 @@ private:
     void configureKnob (juce::Slider& s, juce::Colour col)
     {
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setScrollWheelEnabled (false);
         s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 15);
         s.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f,
                                juce::MathConstants<float>::pi * 2.8f, true);
         s.setColour (juce::Slider::rotarySliderFillColourId, col);
-        s.setColour (juce::Slider::textBoxTextColourId, VoxalistColours::inkDark);
+        s.setColour (juce::Slider::textBoxTextColourId, VoxalistColours::inkOf (*this));
         s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         s.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         addAndMakeVisible (s);
@@ -441,31 +375,28 @@ private:
 
     static const char* freqSuffixFor (int node) noexcept
     {
-        static constexpr std::array<const char*, 6> s { "veqHpf", "veqB1F", "veqB2F", "veqB3F", "veqB4F", "veqLpf" };
-        return s[(size_t) juce::jlimit (0, 5, node)];
+        return CurveEq::freqIds[(size_t) juce::jlimit (0, highCut, node)];
     }
 
     static const char* gainSuffixFor (int node) noexcept
     {
-        static constexpr std::array<const char*, 6> s { "veqHpf", "veqB1G", "veqB2G", "veqB3G", "veqB4G", "veqLpf" };
-        return s[(size_t) juce::jlimit (0, 5, node)];
+        return CurveEq::gainIds[(size_t) juce::jlimit (0, highCut, node)];
     }
 
     juce::RangedAudioParameter* qParamFor (int node) const
     {
-        static constexpr std::array<const char*, 6> s { "", "veqB1Q", "veqB2Q", "veqB3Q", "veqB4Q", "" };
-        if (node < band1 || node > band4)
+        if (! CurveEq::isBand (node))
         {
             return nullptr;
         }
-        return apvts.getParameter (VoxalistRack::slotParamId (slotIndex, s[(size_t) node]));
+        return apvts.getParameter (VoxalistRack::slotParamId (slotIndex, CurveEq::qIds[(size_t) node]));
     }
 
     void beginNodeGesture (int node)
     {
         if (auto* fp = apvts.getParameter (VoxalistRack::slotParamId (slotIndex, freqSuffixFor (node))))
             fp->beginChangeGesture();
-        if (node >= band1 && node <= band4)
+        if (CurveEq::isBand (node))
         {
             if (auto* gp = apvts.getParameter (VoxalistRack::slotParamId (slotIndex, gainSuffixFor (node))))
                 gp->beginChangeGesture();
@@ -476,7 +407,7 @@ private:
     {
         if (auto* fp = apvts.getParameter (VoxalistRack::slotParamId (slotIndex, freqSuffixFor (node))))
             fp->endChangeGesture();
-        if (node >= band1 && node <= band4)
+        if (CurveEq::isBand (node))
         {
             if (auto* gp = apvts.getParameter (VoxalistRack::slotParamId (slotIndex, gainSuffixFor (node))))
                 gp->endChangeGesture();
@@ -504,7 +435,7 @@ private:
         const auto r = graphBounds.toFloat();
         int best = -1;
         float bestDist = 13.5f;
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < CurveEq::numNodes; ++i)
         {
             const auto d = pt.getDistanceFrom (nodeScreenPos (i, r));
             if (d <= bestDist)
@@ -576,12 +507,17 @@ private:
         const bool hpf24 = readPlain ("veqHpf24") >= 0.5f;
         const bool hpfOn = hpfF > 20.5;
 
-        const double b1F = readPlain ("veqB1F"), b1G = readPlain ("veqB1G"), b1Q = readPlain ("veqB1Q");
-        const bool b1Shelf = readPlain ("veqB1Shelf") >= 0.5f;
-        const double b2F = readPlain ("veqB2F"), b2G = readPlain ("veqB2G"), b2Q = readPlain ("veqB2Q");
-        const double b3F = readPlain ("veqB3F"), b3G = readPlain ("veqB3G"), b3Q = readPlain ("veqB3Q");
-        const double b4F = readPlain ("veqB4F"), b4G = readPlain ("veqB4G"), b4Q = readPlain ("veqB4Q");
-        const bool b4Shelf = readPlain ("veqB4Shelf") >= 0.5f;
+        constexpr int nb = CurveEq::numBands;
+        std::array<double, nb> bF {}, bG {}, bQ {};
+        std::array<TptSvf::Mode, nb> bMode {};
+        for (int b = 0; b < nb; ++b)
+        {
+            bF[(size_t) b] = readPlain (CurveEq::freqIds[(size_t) b + 1]);
+            bG[(size_t) b] = readPlain (CurveEq::gainIds[(size_t) b + 1]);
+            bQ[(size_t) b] = readPlain (CurveEq::qIds[(size_t) b + 1]);
+            const auto* shelfId = CurveEq::shelfIdFor (b);
+            bMode[(size_t) b] = CurveEq::modeFor (b, shelfId != nullptr && readPlain (shelfId) >= 0.5f);
+        }
 
         const double lpfF = readPlain ("veqLpf");
         const bool lpf24 = readPlain ("veqLpf24") >= 0.5f;
@@ -590,7 +526,7 @@ private:
         const float zeroY = dbToY (0.0f, r);
         const int numPts = juce::jmax (64, (int) r.getWidth() / 2);
 
-        std::array<juce::Path, 4> bandFillPaths;
+        std::array<juce::Path, nb> bandFillPaths;
         juce::Path compositeCurve;
         juce::Path compositeFill;
 
@@ -598,19 +534,6 @@ private:
         {
             const float x = r.getX() + (float) p * (r.getWidth() / (float) numPts);
             const double hz = (double) xToHz (x, r);
-
-            double dB1 = std::abs (b1G) > 0.02
-                ? TptSvf::magnitudeDb (b1Shelf ? TptSvf::Mode::lowShelf : TptSvf::Mode::bell, sr, b1F, b1Q, b1G, hz)
-                : 0.0;
-            double dB2 = std::abs (b2G) > 0.02
-                ? TptSvf::magnitudeDb (TptSvf::Mode::bell, sr, b2F, b2Q, b2G, hz)
-                : 0.0;
-            double dB3 = std::abs (b3G) > 0.02
-                ? TptSvf::magnitudeDb (TptSvf::Mode::bell, sr, b3F, b3Q, b3G, hz)
-                : 0.0;
-            double dB4 = std::abs (b4G) > 0.02
-                ? TptSvf::magnitudeDb (b4Shelf ? TptSvf::Mode::highShelf : TptSvf::Mode::bell, sr, b4F, b4Q, b4G, hz)
-                : 0.0;
 
             double dHpf = 0.0;
             if (hpfOn)
@@ -632,10 +555,12 @@ private:
                 }
             }
 
-            const std::array<double, 4> bVals { dB1, dB2, dB3, dB4 };
-            for (size_t b = 0; b < 4; ++b)
+            double total = dHpf + dLpf;
+            for (size_t b = 0; b < (size_t) nb; ++b)
             {
-                const float by = dbToY ((float) bVals[b], r);
+                const double d = std::abs (bG[b]) > 0.02 ? TptSvf::magnitudeDb (bMode[b], sr, bF[b], bQ[b], bG[b], hz) : 0.0;
+                total += d;
+                const float by = dbToY ((float) d, r);
                 if (p == 0)
                 {
                     bandFillPaths[b].startNewSubPath (x, zeroY);
@@ -647,7 +572,7 @@ private:
                 }
             }
 
-            const float totalY = dbToY ((float) (dHpf + dB1 + dB2 + dB3 + dB4 + dLpf), r);
+            const float totalY = dbToY ((float) total, r);
             if (p == 0)
             {
                 compositeCurve.startNewSubPath (x, totalY);
@@ -662,7 +587,7 @@ private:
         }
 
         // Shade individual active bands softly, highlighting the selected band.
-        for (int b = 0; b < 4; ++b)
+        for (int b = 0; b < nb; ++b)
         {
             bandFillPaths[(size_t) b].lineTo (r.getRight(), zeroY);
             bandFillPaths[(size_t) b].closeSubPath();
@@ -682,11 +607,10 @@ private:
         g.setColour (juce::Colour (0xffffe28a));
         g.strokePath (compositeCurve, juce::PathStrokeType (2.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        // 6 interactive sharp-edged square handles: L, 1, 2, 3, 4, R.
-        static constexpr std::array<const char*, 6> nodeLabels { "L", "1", "2", "3", "4", "R" };
+        // Interactive sharp-edged square handles: L, 1-5, R.
         g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
 
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < CurveEq::numNodes; ++i)
         {
             const auto pos = nodeScreenPos (i, r);
             const auto col = colourForNode (i);
@@ -705,7 +629,7 @@ private:
             g.fillRect (box);
             g.setColour (juce::Colour (0xff0a0c10));
             g.drawRect (box, 1.2f);
-            g.drawText (nodeLabels[(size_t) i], box.toNearestInt(), juce::Justification::centred, false);
+            g.drawText (CurveEq::labels[(size_t) i], box.toNearestInt(), juce::Justification::centred, false);
         }
 
         // Sharp-edged floating readout box when hovering or dragging a node.
@@ -717,7 +641,7 @@ private:
             const auto fStr = fVal >= 1000.0f ? (juce::String (fVal * 0.001f, 2) + " kHz")
                                               : (juce::String (juce::roundToInt (fVal)) + " Hz");
             juce::String info = fStr;
-            if (activeOverlay >= band1 && activeOverlay <= band4)
+            if (CurveEq::isBand (activeOverlay))
             {
                 const float gVal = readPlain (gainSuffixFor (activeOverlay));
                 const float qVal = qParamFor (activeOverlay) != nullptr
@@ -753,7 +677,7 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     int slotIndex = 0;
 
-    int selectedNode = band3;
+    int selectedNode = 3;
     int hoveredNode = -1;
     int draggingNode = -1;
     float cursorHz = -1.0f;
@@ -761,9 +685,10 @@ private:
 
     RtaAnalyzerEngine rtaEngine;
 
-    std::array<std::unique_ptr<RackToggleButton>, 6> bandTabs;
+    std::array<std::unique_ptr<RackToggleButton>, CurveEq::numNodes> bandTabs;
     juce::Slider freqSlider, gainSlider, qSlider, outSlider;
     RackToggleButton shapeToggle { "SHELF", VoxalistColours::eqCyan };
+    HeadphoneSoloButton soloButton;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> freqAttach, gainAttach, qAttach, outAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> shapeAttach;

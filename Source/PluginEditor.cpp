@@ -5,7 +5,9 @@ namespace
     int weightForModuleType (VoxalistRack::ModuleType t) noexcept
     {
         return (t == VoxalistRack::ModuleType::visualEq
-             || t == VoxalistRack::ModuleType::graphicEq) ? 2 : 1;
+             || t == VoxalistRack::ModuleType::graphicEq
+             || t == VoxalistRack::ModuleType::weftline
+             || t == VoxalistRack::ModuleType::noiseGate) ? 2 : 1;
     }
 
     // Preset list ids: factory presets 1.., user presets from userIdBase; share actions far above.
@@ -32,7 +34,11 @@ namespace
 }
 
 VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p), masterIoSection (p)
+    : AudioProcessorEditor (&p), audioProcessor (p),
+      mixKnob (p.getApvts(), "masterMix"),
+      scGainKnob (p.getApvts(), "masterScGain", "KEY GAIN", VoxalistColours::compAmber),
+      gestureCommitter (p.getEditSession()),
+      masterIoSection (p)
 {
     setLookAndFeel (&lookAndFeel);
     auto& apvts = audioProcessor.getApvts();
@@ -151,6 +157,31 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
     masterPowerAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         apvts, "masterPower", masterPowerButton);
 
+    addAndMakeVisible (mixKnob);
+
+    undoButton.setTooltip ("Undo (Cmd+Z)");
+    redoButton.setTooltip ("Redo (Cmd+Shift+Z)");
+    undoButton.onClick = [this] { audioProcessor.getEditSession().undo(); afterEditRestore(); };
+    redoButton.onClick = [this] { audioProcessor.getEditSession().redo(); afterEditRestore(); };
+    for (auto* side : { &sideAButton, &sideBButton })
+    {
+        side->setHeaderStyle (true);
+        side->setClickingTogglesState (false);
+        side->setTooltip ("Compare: switch between two versions of the rack");
+    }
+    sideAButton.onClick = [this] { audioProcessor.getEditSession().selectSide (0); afterEditRestore(); };
+    sideBButton.onClick = [this] { audioProcessor.getEditSession().selectSide (1); afterEditRestore(); };
+    copySideButton.onClick = [this] { audioProcessor.getEditSession().copyToOtherSide(); };
+    for (auto* b : std::initializer_list<juce::Component*> { &undoButton, &redoButton, &sideAButton, &sideBButton, &copySideButton })
+        addAndMakeVisible (*b);
+    audioProcessor.getEditSession().commit(); // baseline for the first undo step
+    addMouseListener (&gestureCommitter, true);
+    setWantsKeyboardFocus (true);
+    scSourcePills = std::make_unique<SegmentedChoicePills> (
+        apvts, "masterScSource", juce::StringArray { "INT", "EXT" }, VoxalistColours::textCream, true);
+    addAndMakeVisible (*scSourcePills);
+    addAndMakeVisible (scGainKnob);
+
     addAndMakeVisible (masterIoSection);
 
     for (int i = 0; i < VoxalistRack::numSlots; ++i)
@@ -161,8 +192,8 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
             [this] { refreshAllRackCards (false); },
             [this] (int slotIdx) { openExpandedCurveEq (slotIdx); });
 
-        // Rockalizer-style live horizontal card-sliding drag handle!
-        card->gripHandle.onStart = [this, i] (int screenX)
+        // Drag anywhere on a card (except its controls) to slide it along the rack.
+        card->onDragStart = [this, i] (int screenX)
         {
             closeExpandedCurveEq();
             draggedSlot = i;
@@ -173,7 +204,7 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
             rackCards[(size_t) i]->toFront (false);
         };
 
-        card->gripHandle.onDrag = [this, i] (int screenX)
+        card->onDragMove = [this, i] (int screenX)
         {
             if (draggedSlot != i)
             {
@@ -224,7 +255,7 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
             layoutRackCards();
         };
 
-        card->gripHandle.onFinish = [this, i]
+        card->onDragEnd = [this, i]
         {
             if (draggedSlot != i)
             {
@@ -253,7 +284,7 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
             }
         };
 
-        card->gripHandle.onStepMove = [this, i] (int delta)
+        card->onStepMove = [this, i] (int delta)
         {
             const int dst = juce::jlimit (0, VoxalistRack::numSlots - 1, i + delta);
             if (dst != i)
@@ -262,7 +293,7 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
                 refreshAllRackCards (false);
                 if (rackCards[(size_t) dst] != nullptr)
                 {
-                    rackCards[(size_t) dst]->gripHandle.grabKeyboardFocus();
+                    rackCards[(size_t) dst]->grabKeyboardFocus();
                 }
             }
         };
@@ -275,8 +306,10 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
     addChildComponent (closeExpandedEqButton);
 
     setResizable (true, true);
-    setResizeLimits (1280, 594, 2240, 980);
-    setSize (1620, 694);
+    // Opens at its shortest: 628 px is the least height at which every module card keeps
+    // full-size (>= 48 px) knobs, Plat Comp's 8 knobs + AUTO being the tallest.
+    setResizeLimits (1280, 628, 2240, 1044);
+    setSize (1620, 628);
 
     startTimerHz (30);
 }
@@ -284,6 +317,8 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
 VoxalistAudioProcessorEditor::~VoxalistAudioProcessorEditor()
 {
     stopTimer();
+    removeMouseListener (&gestureCommitter);
+    audioProcessor.clearCurveEqSolos(); // closing the window must not leave a band soloed
     expandedCurveEq.reset();
     for (auto& card : rackCards)
     {
@@ -359,6 +394,25 @@ void VoxalistAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
     }
 }
 
+// A/B or undo replaced the tone: rebuild cards for any module-type change.
+void VoxalistAudioProcessorEditor::afterEditRestore()
+{
+    closeExpandedCurveEq();
+    refreshAllRackCards (false);
+}
+
+bool VoxalistAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (key.getKeyCode() == 'Z' && key.getModifiers().isCommandDown())
+    {
+        auto& session = audioProcessor.getEditSession();
+        if (key.getModifiers().isShiftDown()) session.redo(); else session.undo();
+        afterEditRestore();
+        return true;
+    }
+    return false;
+}
+
 void VoxalistAudioProcessorEditor::afterPresetLoad()
 {
     closeExpandedCurveEq();
@@ -371,10 +425,12 @@ void VoxalistAudioProcessorEditor::refreshPresetList()
     auto& presets = audioProcessor.getPresetManager();
     const auto current = presets.getCurrentPresetName();
     presetBox.clear (juce::dontSendNotification);
-    presetBox.addSectionHeading ("FACTORY");
     int selectedId = 0;
-    for (int i = 0; i < PresetManager::getNumFactoryPresets(); ++i)
+    juce::String heading;
+    for (const auto i : VoxalistPresets::menuOrder())
     {
+        if (PresetManager::getFactoryCategory (i) != heading)
+            presetBox.addSectionHeading ((heading = PresetManager::getFactoryCategory (i)).toUpperCase());
         presetBox.addItem (PresetManager::getFactoryName (i), i + 1);
         if (presets.getFactoryIndex() == i)
         {
@@ -420,9 +476,11 @@ void VoxalistAudioProcessorEditor::showPresetMenu()
 
     auto& presets = audioProcessor.getPresetManager();
     juce::PopupMenu menu;
-    menu.addSectionHeader ("FACTORY");
-    for (int i = 0; i < PresetManager::getNumFactoryPresets(); ++i)
+    juce::String heading;
+    for (const auto i : VoxalistPresets::menuOrder())
     {
+        if (PresetManager::getFactoryCategory (i) != heading)
+            menu.addSectionHeader ((heading = PresetManager::getFactoryCategory (i)).toUpperCase());
         menu.addItem (i + 1, PresetManager::getFactoryName (i), true, presets.getFactoryIndex() == i);
     }
     const auto files = presets.getUserPresets();
@@ -564,6 +622,17 @@ void VoxalistAudioProcessorEditor::importPresetFromFile()
 void VoxalistAudioProcessorEditor::timerCallback()
 {
     masterIoSection.tickMeters();
+    {
+        const auto& session = audioProcessor.getEditSession();
+        undoButton.setEnabled (session.canUndo());
+        redoButton.setEnabled (session.canRedo());
+        const int side = session.getActiveSide();
+        sideAButton.setToggleState (side == 0, juce::dontSendNotification);
+        sideBButton.setToggleState (side == 1, juce::dontSendNotification);
+        const auto copyTip = side == 0 ? "Copy A to B" : "Copy B to A";
+        if (copySideButton.getTooltip() != copyTip) { copySideButton.setTooltip (copyTip); copySideButton.setTitle (copyTip); }
+    }
+    repaint (scMeterBounds.getUnion (scStatusBounds));
 
     // The host can switch programs (or restore a session) behind the editor's back.
     if (audioProcessor.getPresetManager().getCurrentPresetName() != shownPresetName)
@@ -621,18 +690,64 @@ void VoxalistAudioProcessorEditor::paint (juce::Graphics& g)
     {
         g.fillRect (x, presetCardBounds.getY(), 1, presetCardBounds.getHeight());
     }
+
+    // Bottom bar: the header's cobalt band, mirrored, holding a flat settings card.
+    const auto band = getLocalBounds().removeFromBottom (bottomBarHeight);
+    g.setColour (VoxalistColours::headerBar);
+    g.fillRect (band);
+    g.setColour (VoxalistColours::textCream.withAlpha (0.16f));
+    g.drawHorizontalLine (band.getY(), 0.0f, (float) getWidth());
+    g.setColour (VoxalistBar::card);
+    g.fillRect (bottomCardBounds);
+    g.setColour (VoxalistBar::divider);
+    for (auto x : bottomCardDividerXs)
+    {
+        g.fillRect (x, bottomCardBounds.getY(), 1, bottomCardBounds.getHeight());
+    }
+    g.setColour (VoxalistColours::textCream);
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.drawText ("SIDECHAIN", sidechainLabelBounds, juce::Justification::centredLeft, false);
+    g.drawText ("OVERSAMPLING", oversamplingLabelBounds, juce::Justification::centredLeft, false);
+    paintSidechainStatus (g);
+}
+
+void VoxalistAudioProcessorEditor::paintSidechainStatus (juce::Graphics& g)
+{
+    const auto& engine = audioProcessor.getRackEngine();
+    const auto* src = audioProcessor.getApvts().getRawParameterValue ("masterScSource");
+    const bool ext = src != nullptr && src->load() >= 0.5f;
+    const bool connected = engine.isKeyConnected();
+
+    g.setColour (VoxalistColours::textMuted);
+    g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+    g.drawText ("KEY", scMeterBounds.withWidth (30), juce::Justification::centredLeft, false);
+
+    // Key peak meter, -60..0 dBFS.
+    const auto track = scMeterBounds.withTrimmedLeft (30).toFloat().withSizeKeepingCentre ((float) scMeterBounds.getWidth() - 30.0f, 8.0f);
+    g.setColour (VoxalistBar::well);
+    g.fillRect (track);
+    const auto db = juce::Decibels::gainToDecibels (engine.getKeyPeak(), -60.0f);
+    g.setColour (ext && connected ? VoxalistColours::compAmber : VoxalistColours::textMuted.withAlpha (0.35f));
+    g.fillRect (track.withWidth (track.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f)));
+
+    const auto text = ! ext       ? juce::String ("INT: each Noise Gate and compressor listens to its own input")
+                    : ! connected ? juce::String ("EXT: no sidechain input. Route a key to Voxalist's sidechain in your DAW")
+                                  : juce::String ("EXT: the key drives every Noise Gate and compressor");
+    g.setColour (ext && ! connected ? VoxalistColours::compAmber : VoxalistColours::textMuted);
+    g.setFont (juce::FontOptions (11.5f));
+    g.drawText (text, scStatusBounds, juce::Justification::centredLeft, true);
 }
 
 juce::Rectangle<int> VoxalistAudioProcessorEditor::getMasterIoArea() const noexcept
 {
-    const auto mainArea = getLocalBounds().withTrimmedTop (headerHeight).reduced (12, 10);
-    const int ioWidth = juce::jlimit (154, 186, juce::roundToInt ((float) getWidth() * 0.102f));
+    const auto mainArea = getLocalBounds().withTrimmedTop (headerHeight).withTrimmedBottom (bottomBarHeight).reduced (12, 8);
+    constexpr int ioWidth = 140; // two stereo meters + scale; 64 px columns keep the knobs at 50 px
     return { mainArea.getRight() - ioWidth, mainArea.getY(), ioWidth, mainArea.getHeight() };
 }
 
 juce::Rectangle<int> VoxalistAudioProcessorEditor::getRackArea() const noexcept
 {
-    const auto mainArea = getLocalBounds().withTrimmedTop (headerHeight).reduced (12, 10);
+    const auto mainArea = getLocalBounds().withTrimmedTop (headerHeight).withTrimmedBottom (bottomBarHeight).reduced (12, 8);
     const auto ioArea = getMasterIoArea();
     return mainArea.withRight (ioArea.getX() - 8);
 }
@@ -686,14 +801,20 @@ void VoxalistAudioProcessorEditor::resized()
 
     auto header = getLocalBounds().removeFromTop (headerHeight);
     const auto logoArea = header.removeFromLeft (176);
-    logoButton.setBounds (logoArea.withSizeKeepingCentre (126, 46).withX (18));
+    logoButton.setBounds (logoArea.withSizeKeepingCentre (126, 42).withX (18));
 
-    // Threadline's preset card geometry: 56 tall, 13/10 padding, 38 prev/next, 36 list,
+    // Threadline's preset card geometry, slimmed: 46 tall, 13/6 padding, 38 prev/next, 36 list,
     // 40 Add/Save/Delete, 44 power, 26 between cells with a hairline in each gap.
-    constexpr int presetCardHeight = 56;
-    presetCardBounds = header.withSizeKeepingCentre (header.getWidth() - 62, presetCardHeight)
-                             .withY (header.getY() + (headerHeight - presetCardHeight) / 2);
-    auto presetArea = presetCardBounds.reduced (13, 10);
+    constexpr int presetCardHeight = 46;
+    mixKnob.setBounds (header.removeFromLeft (64).withSizeKeepingCentre (64, presetCardHeight + 8));
+    header.removeFromLeft (12);
+    // Name box capped at 400 px (the Mix knob took its room); the card centres on the window
+    // but never slides under the Mix knob. 650 px = the card's fixed controls and gaps below.
+    constexpr int presetNameWidth = 400, presetCardFixedWidth = 650;
+    const int presetCardWidth = juce::jmin (presetCardFixedWidth + presetNameWidth, header.getWidth() - 31);
+    const int presetCardX = juce::jmax (header.getX(), getWidth() / 2 - presetCardWidth / 2);
+    presetCardBounds = { presetCardX, header.getY() + (headerHeight - presetCardHeight) / 2, presetCardWidth, presetCardHeight };
+    auto presetArea = presetCardBounds.reduced (13, 6);
     constexpr int navControlSize = 38, dropdownControlSize = 36, actionControlSize = 40, powerControlSize = 44;
     constexpr int topBarGap = 6, cellGap = 26;
     const auto dividerIn = [] (juce::Rectangle<int> gap) { return gap.getX() + gap.getWidth() / 2; };
@@ -703,9 +824,17 @@ void VoxalistAudioProcessorEditor::resized()
     nextPresetButton.setBounds (presetArea.removeFromLeft (navControlSize));
     presetCardDividerXs[0] = dividerIn (presetArea.removeFromLeft (cellGap));
 
-    masterPowerButton.setBounds (presetArea.removeFromRight (powerControlSize).expanded (0, 4));
+    masterPowerButton.setBounds (presetArea.removeFromRight (powerControlSize).expanded (0, 2));
+    presetCardDividerXs[4] = dividerIn (presetArea.removeFromRight (cellGap));
+    copySideButton.setBounds (presetArea.removeFromRight (actionControlSize));
+    presetArea.removeFromRight (4);
+    sideBButton.setBounds (presetArea.removeFromRight (30).withSizeKeepingCentre (30, 24));
+    presetArea.removeFromRight (4);
+    sideAButton.setBounds (presetArea.removeFromRight (30).withSizeKeepingCentre (30, 24));
     presetCardDividerXs[3] = dividerIn (presetArea.removeFromRight (cellGap));
-    oversamplingPills->setBounds (presetArea.removeFromRight (98).withSizeKeepingCentre (98, 26));
+    redoButton.setBounds (presetArea.removeFromRight (actionControlSize));
+    presetArea.removeFromRight (topBarGap);
+    undoButton.setBounds (presetArea.removeFromRight (actionControlSize));
     presetCardDividerXs[2] = dividerIn (presetArea.removeFromRight (cellGap));
 
     deletePresetButton.setBounds (presetArea.removeFromRight (actionControlSize));
@@ -718,6 +847,31 @@ void VoxalistAudioProcessorEditor::resized()
     presetDropdownButton.toFront (false);
     presetArea.removeFromRight (topBarGap);
     presetBox.setBounds (presetArea);
+
+    // Bottom settings bar: OVERSAMPLING 1x/2x/4x | SIDECHAIN INT/EXT | KEY GAIN | key meter + status.
+    bottomCardBounds = getLocalBounds().removeFromBottom (bottomBarHeight).reduced (12, 0)
+                           .withSizeKeepingCentre (getWidth() - 24, 36);
+    {
+        auto cells = bottomCardBounds.reduced (14, 0);
+        auto os = cells.removeFromLeft (220);
+        bottomCardDividerXs[0] = cells.getX() + 13;
+        cells.removeFromLeft (26);
+        auto source = cells.removeFromLeft (190);
+        bottomCardDividerXs[1] = cells.getX() + 13;
+        cells.removeFromLeft (26);
+        auto gain = cells.removeFromLeft (150);
+        bottomCardDividerXs[2] = cells.getX() + 13;
+        cells.removeFromLeft (26);
+        scMeterBounds = cells.removeFromLeft (220).withSizeKeepingCentre (220, 20);
+        bottomCardDividerXs[3] = cells.getX() + 13;
+        cells.removeFromLeft (26);
+        scStatusBounds = cells;
+        oversamplingLabelBounds = os.removeFromLeft (112);
+        oversamplingPills->setBounds (os.withSizeKeepingCentre (os.getWidth(), 24));
+        sidechainLabelBounds = source.removeFromLeft (84);
+        scSourcePills->setBounds (source.withSizeKeepingCentre (source.getWidth(), 24));
+        scGainKnob.setBounds (gain.withSizeKeepingCentre (gain.getWidth(), 32));
+    }
 
     masterIoSection.setBounds (getMasterIoArea());
     layoutRackCards();

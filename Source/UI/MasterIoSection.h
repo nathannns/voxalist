@@ -24,12 +24,64 @@ public:
 
         inAttach = attachControlWithReset (apvts, "masterInGain", inputKnob);
         outAttach = attachControlWithReset (apvts, "masterOutGain", outputKnob);
+
+        // Input polarity (Ø) and gain match (click the Δ box: Output takes up the difference).
+        phaseButton.setTooltip ("Invert input polarity");
+        phaseButton.setHeaderStyle (true);
+        phaseAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "masterPhase", phaseButton);
+        addAndMakeVisible (phaseButton);
+        matchButton.onClick = [this] { autoGainState == AutoGain::listening ? cancelAutoGain() : startAutoGain(); };
+        addAndMakeVisible (matchButton);
     }
 
     ~MasterIoSection() override
     {
         inAttach.reset();
         outAttach.reset();
+        phaseAttach.reset();
+    }
+
+    // Auto Gain: listens to ~3 s of signal (input above -45 dBFS; silence doesn't count), then
+    // sets Output so the averaged output level equals the input. Progress counts meter ticks
+    // (30 per second), so a stalled UI just listens longer.
+    enum class AutoGain { idle, listening, done };
+    static constexpr int autoGainListenTicks = 90, autoGainDoneTicks = 60;
+
+    void startAutoGain()
+    {
+        autoGainState = AutoGain::listening;
+        autoGainTicks = 0;
+        autoGainInPower = autoGainOutPower = 0.0;
+        repaint();
+    }
+
+    void cancelAutoGain() { autoGainState = AutoGain::idle; repaint(); }
+
+    AutoGain getAutoGainState() const noexcept { return autoGainState; }
+
+    void tickAutoGain (float inRms, float outRms)
+    {
+        if (autoGainState == AutoGain::done && --autoGainTicks <= 0)
+            autoGainState = AutoGain::idle;
+        if (autoGainState != AutoGain::listening || inRms < -45.0f)
+            return;
+        autoGainInPower += std::pow (10.0, (double) inRms / 10.0);
+        autoGainOutPower += std::pow (10.0, (double) outRms / 10.0);
+        if (++autoGainTicks < autoGainListenTicks)
+            return;
+
+        autoGainChangeDb = -(float) (10.0 * std::log10 (autoGainOutPower / autoGainInPower));
+        if (auto* out = processor.getApvts().getParameter ("masterOutGain"))
+        {
+            const auto now = processor.getApvts().getRawParameterValue ("masterOutGain")->load();
+            const auto target = juce::jlimit (-24.0f, 24.0f, now + autoGainChangeDb);
+            autoGainChangeDb = target - now;
+            out->beginChangeGesture();
+            out->setValueNotifyingHost (out->convertTo0to1 (target));
+            out->endChangeGesture();
+        }
+        autoGainState = AutoGain::done;
+        autoGainTicks = autoGainDoneTicks;
     }
 
     const juce::Slider& getInputKnob() const noexcept { return inputKnob; }
@@ -100,6 +152,14 @@ public:
             displayedDiffDb = outTrim - inTrim;
         }
 
+        tickAutoGain (inRms, outRms);
+        const auto signed1 = [] (float db) { return (db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB"; };
+        const auto tip = autoGainState == AutoGain::listening ? juce::String ("Listening to the singing... click to cancel.")
+                       : autoGainState == AutoGain::done ? "Done: Output changed " + signed1 (autoGainChangeDb) + "."
+                       : "Output " + signed1 (displayedDiffDb) + " vs input. Click: listen ~3 s, then match Output to Input.";
+        if (matchButton.getTooltip() != tip)
+            matchButton.setTooltip (tip);
+
         repaint (0, 0, getWidth(), juce::jmax (52, juce::roundToInt (oledBounds.getBottom()) + 4));
     }
 
@@ -129,7 +189,10 @@ public:
         inputKnob.setBounds  (inColX,  knobTop + 13, colW, sliderH);
         outputKnob.setBounds (outColX, knobTop + 13, colW, sliderH);
 
-        const int oledTop = 56;
+        phaseButton.setBounds (40, (stripHeaderHeight - 20) / 2, 22, 20);
+        matchButton.setBounds (diffBoxBounds().toNearestInt());
+
+        const int oledTop = stripHeaderHeight + 8;
         const int oledBot = juce::jmax (oledTop + 80, knobTop - 8);
         oledBounds = juce::Rectangle<float> (8.0f, (float) oledTop, (float) (b.getWidth() - 16), (float) (oledBot - oledTop));
 
@@ -153,12 +216,11 @@ public:
         g.setGradientFill (bgGrad);
         g.fillRect (b);
 
-        // Matching 48px rack-datum header bar.
-        auto header = b.withHeight (48.0f);
+        // Header bar matching the rack cards' effect-name bar.
         g.setColour (juce::Colour (0x26061024));
-        g.fillRect (header);
+        g.fillRect (b.withHeight ((float) stripHeaderHeight));
         g.setColour (VoxalistColours::borderSubtle.withAlpha (0.85f));
-        g.drawHorizontalLine (48, b.getX() + 1.0f, b.getRight() - 1.0f);
+        g.drawHorizontalLine (stripHeaderHeight, b.getX() + 1.0f, b.getRight() - 1.0f);
 
         g.setColour (VoxalistColours::borderBright.withAlpha (0.60f));
         g.drawRect (b, 1.0f);
@@ -166,23 +228,44 @@ public:
         // Header title + sharp-edged live Output-vs-Input dB difference readout box.
         g.setColour (VoxalistColours::textCream);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText ("I/O", 12, 0, 44, 48, juce::Justification::centredLeft, false);
+        g.drawText ("I/O", 12, 0, 26, stripHeaderHeight, juce::Justification::centredLeft, false);
 
-        const juce::Rectangle<float> diffBox (b.getRight() - 92.0f, 13.0f, 82.0f, 22.0f);
+        const auto diffBox = diffBoxBounds();
         g.setColour (VoxalistColours::oledScreen);
         g.fillRect (diffBox);
-        g.setColour (VoxalistColours::borderSubtle);
+        g.setColour (matchButton.isOver() ? VoxalistBar::hover : VoxalistColours::borderSubtle);
         g.drawRect (diffBox, 1.0f);
 
         const float absDiff = std::abs (displayedDiffDb);
         const juce::Colour diffCol = absDiff <= 0.6f
             ? (hasSignalForDiff ? VoxalistColours::deEssGreen : VoxalistColours::textMuted)
             : (displayedDiffDb > 0.0f ? VoxalistColours::compAmber : VoxalistColours::eqCyan);
-        const juce::String sign = displayedDiffDb > 0.05f ? "+" : "";
-        const juce::String diffTxt = juce::String::fromUTF8 ("\xce\x94 ") + sign + juce::String (displayedDiffDb, 1) + " dB";
-        g.setColour (diffCol);
-        g.setFont (juce::FontOptions (9.8f, juce::Font::bold));
-        g.drawText (diffTxt, diffBox.toNearestInt(), juce::Justification::centred, false);
+        // Idle: "AUTO / GAIN" coloured by how far output is from input (green = matched).
+        // Listening: amber fill growing with the singing heard. Done: green "DONE" + the change.
+        juce::String line1 = "AUTO", line2 = "GAIN";
+        auto textCol = diffCol;
+        if (autoGainState == AutoGain::listening)
+        {
+            const auto progress = (float) autoGainTicks / (float) autoGainListenTicks;
+            g.setColour (VoxalistColours::compAmber.withAlpha (0.35f));
+            g.fillRect (diffBox.reduced (1.0f).withWidth ((diffBox.getWidth() - 2.0f) * progress));
+            line1 = "LISTEN";
+            line2 = juce::String (juce::roundToInt (progress * 100.0f)) + "%";
+            textCol = VoxalistColours::compAmber;
+        }
+        else if (autoGainState == AutoGain::done)
+        {
+            g.setColour (VoxalistColours::deEssGreen.withAlpha (0.30f));
+            g.fillRect (diffBox.reduced (1.0f));
+            line1 = "DONE";
+            line2 = (autoGainChangeDb > 0.05f ? "+" : "") + juce::String (autoGainChangeDb, 1) + " dB";
+            textCol = VoxalistColours::deEssGreen;
+        }
+        g.setColour (textCol);
+        g.setFont (juce::FontOptions (8.5f, juce::Font::bold));
+        auto label = diffBox.reduced (0.0f, 2.0f);
+        g.drawText (line1, label.removeFromTop (label.getHeight() * 0.5f), juce::Justification::centredBottom, false);
+        g.drawText (line2, label, juce::Justification::centredTop, false);
 
         // Sharp recessed OLED vertical IN / OUT meter bay.
         g.setColour (VoxalistColours::oledScreen);
@@ -241,9 +324,37 @@ public:
     }
 
 private:
+    juce::Rectangle<float> diffBoxBounds() const noexcept
+    {
+        return { (float) getWidth() - 72.0f, 0.5f * (float) (stripHeaderHeight - 22), 64.0f, 22.0f };
+    }
+
+    // Invisible button over the Δ box: the box itself is painted by the section.
+    class GainMatchButton final : public juce::Button
+    {
+    public:
+        GainMatchButton() : juce::Button ("Auto gain")
+        {
+            setWantsKeyboardFocus (true);
+            setMouseClickGrabsKeyboardFocus (false);
+            setTitle ("Auto gain");
+        }
+        void mouseUp (const juce::MouseEvent& e) override { juce::Button::mouseUp (e); giveAwayKeyboardFocus(); }
+        void buttonStateChanged() override { if (auto* p = getParentComponent()) p->repaint (getBounds()); }
+        void paintButton (juce::Graphics& g, bool, bool) override
+        {
+            if (hasKeyboardFocus (false))
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.75f));
+                g.drawRect (getLocalBounds().toFloat().reduced (0.5f), 1.4f);
+            }
+        }
+    };
+
     void configureKnob (juce::Slider& s, juce::Colour arcCol)
     {
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setScrollWheelEnabled (false);
         s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 15);
         s.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f,
                                juce::MathConstants<float>::pi * 2.8f, true);
@@ -415,6 +526,13 @@ private:
 
     juce::Slider inputKnob, outputKnob;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> inAttach, outAttach;
+    RackToggleButton phaseButton { juce::String::fromUTF8 ("\xc3\x98"), VoxalistColours::compAmber };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> phaseAttach;
+    GainMatchButton matchButton;
+    AutoGain autoGainState = AutoGain::idle;
+    int autoGainTicks = 0;
+    double autoGainInPower = 0.0, autoGainOutPower = 0.0;
+    float autoGainChangeDb = 0.0f;
 
     juce::Rectangle<float> oledBounds, inMeterTrack, outMeterTrack;
     juce::Rectangle<int> inKnobLabelBounds, outKnobLabelBounds;

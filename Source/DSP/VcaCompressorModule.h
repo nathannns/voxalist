@@ -55,7 +55,8 @@ public:
 
     float getGainReductionDb() const noexcept { return envDb; }
 
-    void process (juce::AudioBuffer<float>& buffer)
+    // key: external sidechain (2 channels from keyOffset), or nullptr to detect on the input.
+    void process (juce::AudioBuffer<float>& buffer, const float* const* key = nullptr, int keyOffset = 0)
     {
         const auto stereo = buffer.getNumChannels() > 1;
         auto* left = buffer.getWritePointer (0);
@@ -74,7 +75,8 @@ public:
             r = std::tanh (ironLpR * 0.65f) / 0.65f + (r - ironLpR);
 
             // Red 3 dual-VCA soft 5 dB musical knee.
-            const float det = juce::jmax (std::abs (scHpf.process (0, l)), std::abs (scHpf.process (1, r)));
+            const float kl = key != nullptr ? key[0][keyOffset + i] : l, kr = key != nullptr ? key[1][keyOffset + i] : r;
+            const float det = juce::jmax (std::abs (scHpf.process (0, kl)), std::abs (scHpf.process (1, kr)));
             const float over = juce::Decibels::gainToDecibels (det, -120.0f) - thresholdDb;
             constexpr float knee = 5.0f;
             float targetGr = 0.0f;
@@ -157,7 +159,8 @@ public:
 
     float getGainReductionDb() const noexcept { return gainReductionDb; }
 
-    void process (juce::AudioBuffer<float>& buffer)
+    // key: external sidechain (2 channels from keyOffset), or nullptr to detect on the input.
+    void process (juce::AudioBuffer<float>& buffer, const float* const* key = nullptr, int keyOffset = 0)
     {
         const auto stereo = buffer.getNumChannels() > 1;
         auto* left = buffer.getWritePointer (0);
@@ -171,7 +174,8 @@ public:
 
             const float l = left[i];
             const float r = right != nullptr ? right[i] : l;
-            const float dl = scHpf.process (0, l), dr = scHpf.process (1, r);
+            const float dl = scHpf.process (0, key != nullptr ? key[0][keyOffset + i] : l);
+            const float dr = scHpf.process (1, key != nullptr ? key[1][keyOffset + i] : r);
             const float power = 0.5f * (dl * dl + dr * dr);
 
             auto nextMs = meanSquare + rmsSlowCoeff * (power - meanSquare);
@@ -291,7 +295,8 @@ public:
 
     float getGainReductionDb() const noexcept { return gainReductionDb; }
 
-    void process (juce::AudioBuffer<float>& buffer)
+    // key: external sidechain (2 channels from keyOffset), or nullptr to detect on the input.
+    void process (juce::AudioBuffer<float>& buffer, const float* const* key = nullptr, int keyOffset = 0)
     {
         const auto stereo = buffer.getNumChannels() > 1;
         auto* left = buffer.getWritePointer (0);
@@ -304,8 +309,9 @@ public:
             const float r = right != nullptr ? right[i] : l;
 
             // SSL G stereo sidechain sums |L| and |R| full-wave peak rectified.
-            const float dl = scHpf.process (0, l);
-            const float det = stereo ? 0.5f * (std::abs (dl) + std::abs (scHpf.process (1, r))) : std::abs (dl);
+            const float dl = scHpf.process (0, key != nullptr ? key[0][keyOffset + i] : l);
+            const float det = stereo ? 0.5f * (std::abs (dl) + std::abs (scHpf.process (1, key != nullptr ? key[1][keyOffset + i] : r)))
+                                     : std::abs (dl);
             const float over = juce::Decibels::gainToDecibels (det, -120.0f) - thresholdDb;
 
             float targetGr = 0.0f;

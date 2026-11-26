@@ -55,7 +55,8 @@ public:
 
     float getGainReductionDb() const noexcept { return gainReductionDb; }
 
-    void process (juce::AudioBuffer<float>& buffer)
+    // key: external sidechain (2 channels from keyOffset), or nullptr to detect on the input.
+    void process (juce::AudioBuffer<float>& buffer, const float* const* key = nullptr, int keyOffset = 0)
     {
         const auto stereo = buffer.getNumChannels() > 1;
         auto* left = buffer.getWritePointer (0);
@@ -67,7 +68,8 @@ public:
             const float l = left[i];
             const float r = right != nullptr ? right[i] : l;
 
-            const float dl = scHpf.process (0, l), dr = scHpf.process (1, r);
+            const float dl = scHpf.process (0, key != nullptr ? key[0][keyOffset + i] : l);
+            const float dr = scHpf.process (1, key != nullptr ? key[1][keyOffset + i] : r);
             const float peakSq = juce::jmax (dl * dl, dr * dr);
             rmsPower += rmsWindowCoeff * (peakSq - rmsPower);
             // Hybrid crest detector: instantaneous peak at very fast attack, smooth RMS otherwise.

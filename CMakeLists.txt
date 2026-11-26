@@ -63,6 +63,11 @@ target_sources(Voxalist
         Source/DSP/SaturationModule.h
         Source/DSP/GraphicEQModule.h
         Source/DSP/NoiseGateModule.h
+        Source/DSP/TonesModule.h
+        Source/DSP/ChannelEQModule.h
+        Source/DSP/WeftlineModule.h
+        Source/DSP/DeskModule.h
+        Source/DSP/TapeModule.h
         Source/DSP/RackChainEngine.h
         Source/UI/VoxalistLookAndFeel.h
         Source/UI/MasterIoSection.h

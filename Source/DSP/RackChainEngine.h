@@ -15,6 +15,11 @@
 #include "SaturationModule.h"
 #include "GraphicEQModule.h"
 #include "NoiseGateModule.h"
+#include "TonesModule.h"
+#include "ChannelEQModule.h"
+#include "WeftlineModule.h"
+#include "DeskModule.h"
+#include "TapeModule.h"
 
 namespace VoxalistRack
 {
@@ -36,8 +41,13 @@ namespace VoxalistRack
         opto3A     = 11, // UREI LA-3A Solid-State Opto
         deEsser    = 12,
         saturation = 13,
-        noiseGate  = 14, // Threadline 3-band hysteresis + hold Noise Gate
-        count      = 15
+        noiseGate  = 14, // vocal gate / expander, Pro-G control surface and styles
+        tones      = 15, // Threadline Tones (Smooth / Focus 4-band EQ)
+        redface    = 16, // Threadline Redface (Neve 1073 EQ + line path)
+        weftline   = 17, // Threadline Weftline (WetEQ British console EQ)
+        desk       = 18, // Threadline Desk (Airwindows-style console colour)
+        tape       = 19, // Threadline Tape (Studer A80 / Portastudio)
+        count      = 20
     };
 
     inline juce::StringArray moduleTypeChoices()
@@ -57,7 +67,12 @@ namespace VoxalistRack
             "3A Opto",
             "Silk DS",
             "Glow Sat",
-            "Noise Gate"
+            "Noise Gate",
+            "Tones",
+            "Redface",
+            "Weftline",
+            "Desk",
+            "Tape"
         };
     }
 
@@ -80,6 +95,11 @@ namespace VoxalistRack
             case ModuleType::deEsser:    return "Silk DS";
             case ModuleType::saturation: return "Glow Sat";
             case ModuleType::noiseGate:  return "Noise Gate";
+            case ModuleType::tones:      return "Tones";
+            case ModuleType::redface:    return "Redface";
+            case ModuleType::weftline:   return "Weftline";
+            case ModuleType::desk:       return "Desk";
+            case ModuleType::tape:       return "Tape";
             case ModuleType::count:      break;
         }
         return {};
@@ -95,7 +115,7 @@ namespace VoxalistRack
         return "s" + juce::String (slotIndex + 1) + "_" + suffix;
     }
 
-    static constexpr size_t numSlotSuffixes = 87;
+    static constexpr size_t numSlotSuffixes = 135;
 
     inline const std::array<const char*, numSlotSuffixes>& allSlotSuffixes()
     {
@@ -105,7 +125,8 @@ namespace VoxalistRack
             "veqB1F", "veqB1G", "veqB1Q", "veqB1Shelf",
             "veqB2F", "veqB2G", "veqB2Q",
             "veqB3F", "veqB3G", "veqB3Q",
-            "veqB4F", "veqB4G", "veqB4Q", "veqB4Shelf",
+            "veqB4F", "veqB4G", "veqB4Q",
+            "veqB5F", "veqB5G", "veqB5Q", "veqB5Shelf",
             "veqLpf", "veqLpf24", "veqOut",
             "tsWeight", "tsBody", "tsPresence", "tsAir", "tsAirFreq", "tsOut",
             "dsFreq", "dsSens", "dsRange", "dsBell", "dsListen",
@@ -119,7 +140,14 @@ namespace VoxalistRack
             "satType", "satDrive", "satTone", "satSibSafe", "satMix", "satOut",
             "geqB0", "geqB1", "geqB2", "geqB3", "geqB4", "geqB5", "geqB6", "geqB7", "geqB8", "geqB9",
             "geqPropQ", "geqHpf", "geqLpf", "geqOut",
-            "gateAmount", "gateHold", "gateDecay"
+            "gateStyle", "gateThresh", "gateRatio", "gateRange", "gateKnee", "gateAttack", "gateHold", "gateRelease",
+            "gateLaOn", "gateLookahead", "gateScHpf", "gateScLpf", "gateAudition",
+            "tonesModel", "tonesLow", "tonesMid", "tonesHigh", "tonesPresence", "tonesVolume",
+            "rfGain", "rfLowFreq", "rfLowGain", "rfMidFreq", "rfMidGain", "rfHighGain", "rfHpfOn", "rfHpfFreq",
+            "weftGain", "weftHpf", "weftLpf", "weftLowFreq", "weftLow", "weftLmfFreq", "weftLmf",
+            "weftHmfFreq", "weftHmf", "weftHighFreq", "weftHigh",
+            "deskAmount", "deskStyle",
+            "tapeDrive", "tapeComp", "tapeTone", "tapeAge", "tapeMix", "tapeVolume", "tapeType", "tapeOption"
         }};
         return suffixes;
     }
@@ -132,20 +160,9 @@ struct SlotParamPointers
 
     std::atomic<float>* veqHpf = nullptr;
     std::atomic<float>* veqHpf24 = nullptr;
-    std::atomic<float>* veqB1F = nullptr;
-    std::atomic<float>* veqB1G = nullptr;
-    std::atomic<float>* veqB1Q = nullptr;
+    std::array<std::atomic<float>*, CurveEq::numBands> veqF {}, veqG {}, veqQ {};
     std::atomic<float>* veqB1Shelf = nullptr;
-    std::atomic<float>* veqB2F = nullptr;
-    std::atomic<float>* veqB2G = nullptr;
-    std::atomic<float>* veqB2Q = nullptr;
-    std::atomic<float>* veqB3F = nullptr;
-    std::atomic<float>* veqB3G = nullptr;
-    std::atomic<float>* veqB3Q = nullptr;
-    std::atomic<float>* veqB4F = nullptr;
-    std::atomic<float>* veqB4G = nullptr;
-    std::atomic<float>* veqB4Q = nullptr;
-    std::atomic<float>* veqB4Shelf = nullptr;
+    std::atomic<float>* veqB5Shelf = nullptr;
     std::atomic<float>* veqLpf = nullptr;
     std::atomic<float>* veqLpf24 = nullptr;
     std::atomic<float>* veqOut = nullptr;
@@ -215,9 +232,59 @@ struct SlotParamPointers
     std::atomic<float>* geqLpf = nullptr;
     std::atomic<float>* geqOut = nullptr;
 
-    std::atomic<float>* gateAmount = nullptr;
+    std::atomic<float>* gateStyle = nullptr;
+    std::atomic<float>* gateThresh = nullptr;
+    std::atomic<float>* gateRatio = nullptr;
+    std::atomic<float>* gateRange = nullptr;
+    std::atomic<float>* gateKnee = nullptr;
+    std::atomic<float>* gateAttack = nullptr;
     std::atomic<float>* gateHold = nullptr;
-    std::atomic<float>* gateDecay = nullptr;
+    std::atomic<float>* gateRelease = nullptr;
+    std::atomic<float>* gateLaOn = nullptr;
+    std::atomic<float>* gateLookahead = nullptr;
+    std::atomic<float>* gateScHpf = nullptr;
+    std::atomic<float>* gateScLpf = nullptr;
+    std::atomic<float>* gateAudition = nullptr;
+
+    std::atomic<float>* tonesModel = nullptr;
+    std::atomic<float>* tonesLow = nullptr;
+    std::atomic<float>* tonesMid = nullptr;
+    std::atomic<float>* tonesHigh = nullptr;
+    std::atomic<float>* tonesPresence = nullptr;
+    std::atomic<float>* tonesVolume = nullptr;
+
+    std::atomic<float>* rfGain = nullptr;
+    std::atomic<float>* rfLowFreq = nullptr;
+    std::atomic<float>* rfLowGain = nullptr;
+    std::atomic<float>* rfMidFreq = nullptr;
+    std::atomic<float>* rfMidGain = nullptr;
+    std::atomic<float>* rfHighGain = nullptr;
+    std::atomic<float>* rfHpfOn = nullptr;
+    std::atomic<float>* rfHpfFreq = nullptr;
+
+    std::atomic<float>* weftGain = nullptr;
+    std::atomic<float>* weftHpf = nullptr;
+    std::atomic<float>* weftLpf = nullptr;
+    std::atomic<float>* weftLowFreq = nullptr;
+    std::atomic<float>* weftLow = nullptr;
+    std::atomic<float>* weftLmfFreq = nullptr;
+    std::atomic<float>* weftLmf = nullptr;
+    std::atomic<float>* weftHmfFreq = nullptr;
+    std::atomic<float>* weftHmf = nullptr;
+    std::atomic<float>* weftHighFreq = nullptr;
+    std::atomic<float>* weftHigh = nullptr;
+
+    std::atomic<float>* deskAmount = nullptr;
+    std::atomic<float>* deskStyle = nullptr;
+
+    std::atomic<float>* tapeDrive = nullptr;
+    std::atomic<float>* tapeComp = nullptr;
+    std::atomic<float>* tapeTone = nullptr;
+    std::atomic<float>* tapeAge = nullptr;
+    std::atomic<float>* tapeMix = nullptr;
+    std::atomic<float>* tapeVolume = nullptr;
+    std::atomic<float>* tapeType = nullptr;
+    std::atomic<float>* tapeOption = nullptr;
 
     void bind (juce::AudioProcessorValueTreeState& apvts, int slotIdx)
     {
@@ -230,10 +297,13 @@ struct SlotParamPointers
         on = get ("on");
 
         veqHpf = get ("veqHpf"); veqHpf24 = get ("veqHpf24");
-        veqB1F = get ("veqB1F"); veqB1G = get ("veqB1G"); veqB1Q = get ("veqB1Q"); veqB1Shelf = get ("veqB1Shelf");
-        veqB2F = get ("veqB2F"); veqB2G = get ("veqB2G"); veqB2Q = get ("veqB2Q");
-        veqB3F = get ("veqB3F"); veqB3G = get ("veqB3G"); veqB3Q = get ("veqB3Q");
-        veqB4F = get ("veqB4F"); veqB4G = get ("veqB4G"); veqB4Q = get ("veqB4Q"); veqB4Shelf = get ("veqB4Shelf");
+        for (size_t b = 0; b < CurveEq::bands.size(); ++b)
+        {
+            veqF[b] = get (CurveEq::freqIds[b + 1]);
+            veqG[b] = get (CurveEq::gainIds[b + 1]);
+            veqQ[b] = get (CurveEq::qIds[b + 1]);
+        }
+        veqB1Shelf = get ("veqB1Shelf"); veqB5Shelf = get ("veqB5Shelf");
         veqLpf = get ("veqLpf"); veqLpf24 = get ("veqLpf24"); veqOut = get ("veqOut");
 
         tsWeight = get ("tsWeight");
@@ -285,9 +355,30 @@ struct SlotParamPointers
         geqLpf = get ("geqLpf");
         geqOut = get ("geqOut");
 
-        gateAmount = get ("gateAmount");
-        gateHold = get ("gateHold");
-        gateDecay = get ("gateDecay");
+        gateStyle = get ("gateStyle"); gateThresh = get ("gateThresh"); gateRatio = get ("gateRatio");
+        gateRange = get ("gateRange"); gateKnee = get ("gateKnee"); gateAttack = get ("gateAttack");
+        gateHold = get ("gateHold"); gateRelease = get ("gateRelease"); gateLaOn = get ("gateLaOn");
+        gateLookahead = get ("gateLookahead"); gateScHpf = get ("gateScHpf"); gateScLpf = get ("gateScLpf");
+        gateAudition = get ("gateAudition");
+
+        tonesModel = get ("tonesModel"); tonesLow = get ("tonesLow"); tonesMid = get ("tonesMid");
+        tonesHigh = get ("tonesHigh"); tonesPresence = get ("tonesPresence"); tonesVolume = get ("tonesVolume");
+
+        rfGain = get ("rfGain"); rfLowFreq = get ("rfLowFreq"); rfLowGain = get ("rfLowGain");
+        rfMidFreq = get ("rfMidFreq"); rfMidGain = get ("rfMidGain"); rfHighGain = get ("rfHighGain");
+        rfHpfOn = get ("rfHpfOn"); rfHpfFreq = get ("rfHpfFreq");
+
+        weftGain = get ("weftGain"); weftHpf = get ("weftHpf"); weftLpf = get ("weftLpf");
+        weftLowFreq = get ("weftLowFreq"); weftLow = get ("weftLow");
+        weftLmfFreq = get ("weftLmfFreq"); weftLmf = get ("weftLmf");
+        weftHmfFreq = get ("weftHmfFreq"); weftHmf = get ("weftHmf");
+        weftHighFreq = get ("weftHighFreq"); weftHigh = get ("weftHigh");
+
+        deskAmount = get ("deskAmount"); deskStyle = get ("deskStyle");
+
+        tapeDrive = get ("tapeDrive"); tapeComp = get ("tapeComp"); tapeTone = get ("tapeTone");
+        tapeAge = get ("tapeAge"); tapeMix = get ("tapeMix"); tapeVolume = get ("tapeVolume");
+        tapeType = get ("tapeType"); tapeOption = get ("tapeOption");
     }
 };
 
@@ -302,6 +393,14 @@ public:
     void prepare (const juce::dsp::ProcessSpec& spec, int osFactor = 1)
     {
         oversampleFactor = juce::jmax (1, osFactor);
+        lookaheadHostSamples = (int) std::round (NoiseGateModule::lookaheadLatencySeconds * spec.sampleRate / (double) oversampleFactor);
+        // Sized for the 4x worst case once, so oversampling switches (on the audio thread) never allocate.
+        lookaheadRing.setSize (2, NoiseGateModule::maxDelayRing, false, false, true);
+        lookaheadRing.clear();
+        lookaheadMask = NoiseGateModule::maxDelayRing - 1;
+        lookaheadWrite = 0;
+        lookaheadDelay = 0;
+        lookaheadSidechain.setSize (2, (int) spec.maximumBlockSize / oversampleFactor * 4, false, false, true);
         visualEq.prepare (spec);
         toneShaper.prepare (spec);
         deEsser.prepare (spec);
@@ -316,9 +415,15 @@ public:
         saturation.prepare (spec);
         graphicEq.prepare (spec);
         noiseGate.prepare (spec);
+        tones.prepare (spec);
+        redface.prepare (spec);
+        weftline.prepare (spec);
+        desk.prepare (spec);
+        tape.prepare (spec);
         slotSpectrumFifo.clear();
         fifoSubsample = 0;
 
+        glideCoeff = 1.0f - (float) std::exp (-(double) glideStep / (0.020 * spec.sampleRate));
         bypassBlend.reset (spec.sampleRate, 0.015);
         swapBlend.reset (spec.sampleRate, 0.010);
         mixBlend.reset (spec.sampleRate, 0.020);
@@ -327,6 +432,7 @@ public:
 
     void reset()
     {
+        snapGlides();
         visualEq.reset();
         toneShaper.reset();
         deEsser.reset();
@@ -341,6 +447,11 @@ public:
         saturation.reset();
         graphicEq.reset();
         noiseGate.reset();
+        tones.reset();
+        redface.reset();
+        weftline.reset();
+        desk.reset();
+        tape.reset();
 
         const auto reqType = readRequestedType();
         const auto enabled = params.on != nullptr && params.on->load (std::memory_order_relaxed) >= 0.5f;
@@ -352,8 +463,14 @@ public:
         meterValueDb.store (0.0f, std::memory_order_relaxed);
     }
 
-    void process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& dryScratch, bool forceBypass)
+    // key: the external sidechain at slot rate (2 channels), or nullptr for the slot's own input.
+    void process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& dryScratch, bool forceBypass,
+                  const float* const* key = nullptr)
     {
+        currentKey = key;
+        if (lookaheadDelay > 0)
+            applyLookaheadDelay (buffer);
+
         const auto reqType = readRequestedType();
         const auto enabled = ! forceBypass && params.on != nullptr && params.on->load (std::memory_order_relaxed) >= 0.5f;
 
@@ -438,7 +555,24 @@ public:
             }
         }
 
-        runActiveModule (buffer);
+        if (! gliding)
+        {
+            chunkStart = 0;
+            runActiveModule (buffer);
+        }
+        else
+        {
+            // Refers to buffer's channels (JUCE keeps <= 32 channel pointers inline: no allocation).
+            for (int start = 0; start < numSamples; start += glideStep)
+            {
+                if (start > 0)
+                    updateActiveModuleParameters();
+                juce::AudioBuffer<float> chunk (buffer.getArrayOfWritePointers(), buffer.getNumChannels(),
+                                                start, juce::jmin (glideStep, numSamples - start));
+                chunkStart = start;
+                runActiveModule (chunk);
+            }
+        }
 
         if (needsBlend)
         {
@@ -494,6 +628,29 @@ public:
         return slotSpectrumFifo;
     }
 
+    const NoiseGateModule::History& getGateHistory() const noexcept { return noiseGate.getHistory(); }
+
+    // Curve EQ band solo, set from the editor (monitoring only: not a parameter).
+    std::atomic<int> curveEqSolo { -1 };
+
+    // Gate Lookahead = a fixed 10 ms audio delay (Pro-G). The engine applies it while the rack
+    // is faded out, so the latency it reports always matches the audio.
+    int desiredLookaheadHost() const noexcept
+    {
+        return readRequestedType() == VoxalistRack::ModuleType::noiseGate && load (params.gateLaOn) >= 0.5f
+             ? lookaheadHostSamples : 0;
+    }
+
+    int lookaheadHost() const noexcept { return lookaheadDelay / oversampleFactor; }
+
+    void setLookaheadHost (int hostSamples)
+    {
+        lookaheadDelay = juce::jlimit (0, lookaheadMask, hostSamples * oversampleFactor);
+        lookaheadRing.clear();
+        lookaheadWrite = 0;
+        noiseGate.setLookaheadDelay (lookaheadDelay);
+    }
+
 private:
     VoxalistRack::ModuleType readRequestedType() const noexcept
     {
@@ -518,8 +675,40 @@ private:
         return p != nullptr ? p->load (std::memory_order_relaxed) : fallback;
     }
 
+    // Knob glide: a continuous control reaches the module through a 20 ms one-pole, advanced
+    // once per glideStep sub-block, so automation and knob moves never step filters or gains
+    // once per host block (they clicked at -25..-55 dBFS before). Switches and choices stay on load().
+    float glide (const std::atomic<float>* p, float fallback = 0.0f) noexcept
+    {
+        const auto target = load (p, fallback);
+        if (p == nullptr)
+            return target;
+        for (int i = 0; i < numGlides; ++i)
+        {
+            auto& g = glides[(size_t) i];
+            if (g.source != p)
+                continue;
+            g.value += glideCoeff * (target - g.value);
+            if (std::abs (target - g.value) <= 1.0e-5f * (1.0f + std::abs (target)))
+                g.value = target;
+            else
+                gliding = true;
+            return g.value;
+        }
+        if (numGlides < (int) glides.size())
+            glides[(size_t) numGlides++] = { p, target };
+        return target;
+    }
+
+    void snapGlides() noexcept
+    {
+        numGlides = 0;
+        gliding = false;
+    }
+
     void resetActiveModule()
     {
+        snapGlides();
         using MT = VoxalistRack::ModuleType;
         switch (activeType)
         {
@@ -537,6 +726,11 @@ private:
             case MT::saturation: saturation.reset(); break;
             case MT::graphicEq:  graphicEq.reset(); break;
             case MT::noiseGate:  noiseGate.reset(); break;
+            case MT::tones:      tones.reset(); break;
+            case MT::redface:    redface.reset(); break;
+            case MT::weftline:   weftline.reset(); break;
+            case MT::desk:       desk.reset(); break;
+            case MT::tape:       tape.reset(); break;
             case MT::empty:
             case MT::count:      break;
         }
@@ -544,109 +738,105 @@ private:
 
     void updateActiveModuleParameters()
     {
+        gliding = false;
         using MT = VoxalistRack::ModuleType;
         switch (activeType)
         {
             case MT::visualEq:
             {
                 VisualEQModule::Parameters vp;
-                vp.hpfHz = load (params.veqHpf, 75.0f);
+                vp.hpfHz = glide (params.veqHpf, 75.0f);
                 vp.hpf24dB = load (params.veqHpf24, 1.0f) >= 0.5f;
-                vp.b1Freq = load (params.veqB1F, 110.0f);
-                vp.b1GainDb = load (params.veqB1G, 0.0f);
-                vp.b1Q = load (params.veqB1Q, 0.75f);
-                vp.b1Shelf = load (params.veqB1Shelf, 1.0f) >= 0.5f;
-                vp.b2Freq = load (params.veqB2F, 320.0f);
-                vp.b2GainDb = load (params.veqB2G, 0.0f);
-                vp.b2Q = load (params.veqB2Q, 1.40f);
-                vp.b3Freq = load (params.veqB3F, 2800.0f);
-                vp.b3GainDb = load (params.veqB3G, 0.0f);
-                vp.b3Q = load (params.veqB3Q, 1.20f);
-                vp.b4Freq = load (params.veqB4F, 10000.0f);
-                vp.b4GainDb = load (params.veqB4G, 0.0f);
-                vp.b4Q = load (params.veqB4Q, 0.75f);
-                vp.b4Shelf = load (params.veqB4Shelf, 1.0f) >= 0.5f;
-                vp.lpfHz = load (params.veqLpf, 20000.0f);
+                for (size_t b = 0; b < CurveEq::bands.size(); ++b)
+                {
+                    vp.freq[b] = glide (params.veqF[b], CurveEq::bands[b].defaultHz);
+                    vp.gainDb[b] = glide (params.veqG[b], 0.0f);
+                    vp.q[b] = glide (params.veqQ[b], CurveEq::bands[b].defaultQ);
+                }
+                vp.shelf.front() = load (params.veqB1Shelf, 1.0f) >= 0.5f;
+                vp.shelf.back() = load (params.veqB5Shelf, 1.0f) >= 0.5f;
+                vp.lpfHz = glide (params.veqLpf, 20000.0f);
                 vp.lpf24dB = load (params.veqLpf24, 0.0f) >= 0.5f;
-                vp.outputDb = load (params.veqOut, 0.0f);
+                vp.outputDb = glide (params.veqOut, 0.0f);
                 visualEq.setParameters (vp);
+                visualEq.setSoloNode (curveEqSolo.load (std::memory_order_relaxed));
                 break;
             }
 
             case MT::toneShaper:
-                toneShaper.setParameters (load (params.tsWeight), load (params.tsBody),
-                                          load (params.tsPresence), load (params.tsAir),
+                toneShaper.setParameters (glide (params.tsWeight), glide (params.tsBody),
+                                          glide (params.tsPresence), glide (params.tsAir),
                                           juce::roundToInt (load (params.tsAirFreq, 2.0f)),
-                                          load (params.tsOut));
+                                          glide (params.tsOut));
                 break;
 
             case MT::deEsser:
-                deEsser.setParameters (load (params.dsFreq, 6500.0f), load (params.dsSens, 50.0f),
-                                       load (params.dsRange, 8.0f), load (params.dsBell) >= 0.5f,
+                deEsser.setParameters (glide (params.dsFreq, 6500.0f), glide (params.dsSens, 50.0f),
+                                       glide (params.dsRange, 8.0f), load (params.dsBell) >= 0.5f,
                                        load (params.dsListen) >= 0.5f);
                 break;
 
             case MT::platComp:
-                platComp.setParameters (load (params.platThresh, -20.0f), load (params.platRatio, 3.0f),
-                                        load (params.platKnee, 0.5f), load (params.platAtk, 10.0f),
-                                        load (params.platRel, 120.0f), load (params.platAuto, 1.0f) >= 0.5f,
-                                        load (params.platMakeup, 0.0f));
-                platComp.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                platComp.setParameters (glide (params.platThresh, -20.0f), glide (params.platRatio, 3.0f),
+                                        glide (params.platKnee, 0.5f), glide (params.platAtk, 10.0f),
+                                        glide (params.platRel, 120.0f), load (params.platAuto, 1.0f) >= 0.5f,
+                                        glide (params.platMakeup, 0.0f));
+                platComp.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::redVca:
-                redVca.setParameters (load (params.redThresh, -20.0f), load (params.redRatio, 3.0f),
-                                      load (params.redAtk, 6.0f), load (params.redRel, 0.35f),
-                                      load (params.redMakeup, 2.0f));
-                redVca.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                redVca.setParameters (glide (params.redThresh, -20.0f), glide (params.redRatio, 3.0f),
+                                      glide (params.redAtk, 6.0f), glide (params.redRel, 0.35f),
+                                      glide (params.redMakeup, 2.0f));
+                redVca.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::classic160:
-                classic160.setParameters (load (params.c160Thresh, -20.0f), load (params.c160Ratio, 4.0f),
-                                          load (params.c160Out, 2.0f), load (params.c160OverEasy, 1.0f) >= 0.5f);
-                classic160.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                classic160.setParameters (glide (params.c160Thresh, -20.0f), glide (params.c160Ratio, 4.0f),
+                                          glide (params.c160Out, 2.0f), load (params.c160OverEasy, 1.0f) >= 0.5f);
+                classic160.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::busVca:
-                busVca.setParameters (load (params.busThresh, -18.0f),
+                busVca.setParameters (glide (params.busThresh, -18.0f),
                                       juce::roundToInt (load (params.busAtk, 3.0f)),
                                       juce::roundToInt (load (params.busRel, 4.0f)),
                                       juce::roundToInt (load (params.busRatio, 1.0f)),
-                                      load (params.busMakeup, 2.0f));
-                busVca.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                                      glide (params.busMakeup, 2.0f));
+                busVca.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::blackFet:
-                blackFet.setParameters (load (params.fetIn), load (params.fetOut),
-                                        load (params.fetAtk, 4.5f), load (params.fetRel, 5.5f),
+                blackFet.setParameters (glide (params.fetIn), glide (params.fetOut),
+                                        glide (params.fetAtk, 4.5f), glide (params.fetRel, 5.5f),
                                         juce::roundToInt (load (params.fetRatio)));
-                blackFet.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                blackFet.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::silverFet:
-                silverFet.setParameters (load (params.fetIn), load (params.fetOut),
-                                         load (params.fetAtk, 4.5f), load (params.fetRel, 5.5f),
+                silverFet.setParameters (glide (params.fetIn), glide (params.fetOut),
+                                         glide (params.fetAtk, 4.5f), glide (params.fetRel, 5.5f),
                                          juce::roundToInt (load (params.fetRatio)));
-                silverFet.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                silverFet.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::opto2A:
-                opto2A.setParameters (load (params.optoGain, 35.0f), load (params.optoPeak, 34.0f),
-                                      load (params.optoLimit) >= 0.5f, load (params.optoEmph, 35.0f));
-                opto2A.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                opto2A.setParameters (glide (params.optoGain, 35.0f), glide (params.optoPeak, 34.0f),
+                                      load (params.optoLimit) >= 0.5f, glide (params.optoEmph, 35.0f));
+                opto2A.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::opto3A:
-                opto3A.setParameters (load (params.optoGain, 35.0f), load (params.optoPeak, 34.0f),
-                                      load (params.optoLimit) >= 0.5f, load (params.optoEmph, 35.0f));
-                opto3A.setSidechainHighPass (load (params.compScHpf, 20.0f));
+                opto3A.setParameters (glide (params.optoGain, 35.0f), glide (params.optoPeak, 34.0f),
+                                      load (params.optoLimit) >= 0.5f, glide (params.optoEmph, 35.0f));
+                opto3A.setSidechainHighPass (glide (params.compScHpf, 20.0f));
                 break;
 
             case MT::saturation:
                 saturation.setParameters (juce::roundToInt (load (params.satType)),
-                                          load (params.satDrive, 25.0f), load (params.satTone),
-                                          load (params.satSibSafe, 65.0f), load (params.satMix, 50.0f),
-                                          load (params.satOut));
+                                          glide (params.satDrive, 25.0f), glide (params.satTone),
+                                          glide (params.satSibSafe, 65.0f), glide (params.satMix, 50.0f),
+                                          glide (params.satOut));
                 break;
 
             case MT::graphicEq:
@@ -654,18 +844,63 @@ private:
                 std::array<float, 10> gains {};
                 for (int b = 0; b < 10; ++b)
                 {
-                    gains[(size_t) b] = load (params.geqBands[(size_t) b]);
+                    gains[(size_t) b] = glide (params.geqBands[(size_t) b]);
                 }
                 graphicEq.setParameters (gains, load (params.geqPropQ, 1.0f) >= 0.5f,
-                                         load (params.geqHpf, 60.0f), load (params.geqLpf, 20000.0f),
-                                         load (params.geqOut));
+                                         glide (params.geqHpf, 60.0f), glide (params.geqLpf, 20000.0f),
+                                         glide (params.geqOut));
                 break;
             }
 
             case MT::noiseGate:
-                noiseGate.setParameters (load (params.gateAmount, 35.0f),
-                                         load (params.gateHold, 45.0f),
-                                         load (params.gateDecay, 420.0f));
+            {
+                NoiseGateModule::Settings gs;
+                gs.style = juce::roundToInt (load (params.gateStyle, 1.0f));
+                gs.thresholdDb = glide (params.gateThresh, -40.0f);
+                gs.ratio = glide (params.gateRatio, 5.0f);
+                gs.rangeDb = glide (params.gateRange, 40.0f);
+                gs.kneeDb = glide (params.gateKnee, 0.0f);
+                gs.attackMs = glide (params.gateAttack, 1.0f);
+                gs.holdMs = glide (params.gateHold, 25.0f);
+                gs.releaseMs = glide (params.gateRelease, 300.0f);
+                gs.lookaheadMs = glide (params.gateLookahead, 2.0f);
+                gs.scHpfHz = glide (params.gateScHpf, 80.0f);
+                gs.scLpfHz = glide (params.gateScLpf, 20000.0f);
+                gs.audition = load (params.gateAudition) >= 0.5f;
+                noiseGate.setParameters (gs);
+                break;
+            }
+
+            case MT::tones:
+                tones.setParameters (glide (params.tonesLow), glide (params.tonesMid), glide (params.tonesHigh),
+                                     glide (params.tonesPresence), glide (params.tonesVolume),
+                                     juce::roundToInt (load (params.tonesModel)));
+                break;
+
+            case MT::redface:
+                redface.setParameters (glide (params.rfGain), juce::roundToInt (load (params.rfLowFreq, 1.0f)),
+                                       glide (params.rfLowGain), juce::roundToInt (load (params.rfMidFreq, 2.0f)),
+                                       glide (params.rfMidGain), glide (params.rfHighGain),
+                                       juce::roundToInt (load (params.rfHpfFreq)), load (params.rfHpfOn) >= 0.5f);
+                break;
+
+            case MT::weftline:
+                weftline.setParameters (glide (params.weftGain), glide (params.weftHpf, 20.0f), glide (params.weftLpf, 20000.0f),
+                                        glide (params.weftLowFreq, 134.0f), glide (params.weftLow),
+                                        glide (params.weftLmfFreq, 632.0f), glide (params.weftLmf),
+                                        glide (params.weftHmfFreq, 2000.0f), glide (params.weftHmf),
+                                        glide (params.weftHighFreq, 5745.0f), glide (params.weftHigh));
+                break;
+
+            case MT::desk:
+                // Threadline's DeskNode: three stops, exponent 1.5 / 2.25 / 3.0.
+                desk.setParameters (glide (params.deskAmount, 35.0f), 1.5f + 0.75f * load (params.deskStyle, 1.0f));
+                break;
+
+            case MT::tape:
+                tape.setParameters (glide (params.tapeDrive, 50.0f), glide (params.tapeComp), glide (params.tapeTone, 60.0f),
+                                    glide (params.tapeAge), glide (params.tapeMix, 100.0f), glide (params.tapeVolume, 100.0f),
+                                    juce::roundToInt (load (params.tapeType)), load (params.tapeOption) >= 0.5f);
                 break;
 
             case MT::empty:
@@ -682,17 +917,25 @@ private:
             case MT::visualEq:   visualEq.process (buffer); break;
             case MT::toneShaper: toneShaper.process (buffer); break;
             case MT::deEsser:    deEsser.process (buffer); break;
-            case MT::platComp:   platComp.process (buffer); break;
-            case MT::redVca:     redVca.process (buffer); break;
-            case MT::classic160: classic160.process (buffer); break;
-            case MT::busVca:     busVca.process (buffer); break;
-            case MT::blackFet:   blackFet.process (buffer); break;
-            case MT::silverFet:  silverFet.process (buffer); break;
-            case MT::opto2A:     opto2A.process (buffer); break;
-            case MT::opto3A:     opto3A.process (buffer); break;
+            case MT::platComp:   platComp.process (buffer, currentKey, chunkStart); break;
+            case MT::redVca:     redVca.process (buffer, currentKey, chunkStart); break;
+            case MT::classic160: classic160.process (buffer, currentKey, chunkStart); break;
+            case MT::busVca:     busVca.process (buffer, currentKey, chunkStart); break;
+            case MT::blackFet:   blackFet.process (buffer, currentKey, chunkStart); break;
+            case MT::silverFet:  silverFet.process (buffer, currentKey, chunkStart); break;
+            case MT::opto2A:     opto2A.process (buffer, currentKey, chunkStart); break;
+            case MT::opto3A:     opto3A.process (buffer, currentKey, chunkStart); break;
             case MT::saturation: saturation.process (buffer); break;
             case MT::graphicEq:  graphicEq.process (buffer); break;
-            case MT::noiseGate:  noiseGate.process (buffer); break;
+            case MT::noiseGate:
+                noiseGate.process (buffer, currentKey != nullptr ? currentKey
+                                         : lookaheadDelay > 0 ? lookaheadSidechain.getArrayOfReadPointers() : nullptr, chunkStart);
+                break;
+            case MT::tones:      tones.process (buffer); break;
+            case MT::redface:    redface.process (buffer); break;
+            case MT::weftline:   weftline.process (buffer); break;
+            case MT::desk:       desk.process (buffer); break;
+            case MT::tape:       tape.process (buffer); break;
             case MT::empty:
             case MT::count:      break;
         }
@@ -717,6 +960,11 @@ private:
             case MT::saturation: return 0.0f;
             case MT::graphicEq:  return 0.0f;
             case MT::noiseGate:  return noiseGate.getGainReductionDb();
+            case MT::tones:
+            case MT::redface:
+            case MT::weftline:
+            case MT::desk:
+            case MT::tape:       return 0.0f;
             case MT::empty:
             case MT::count:      break;
         }
@@ -738,6 +986,11 @@ private:
     SaturationModule saturation;
     GraphicEQModule graphicEq;
     NoiseGateModule noiseGate;
+    TonesModule tones;
+    ChannelEQModule redface;
+    WeftlineModule weftline;
+    DeskModule desk;
+    TapeModule tape;
     PrePostSpectrumFifo slotSpectrumFifo;
     int fifoSubsample = 0;
 
@@ -746,6 +999,39 @@ private:
     bool swapFadingOut = false, wasRunningActive = false;
     juce::SmoothedValue<float> bypassBlend { 0.0f }, swapBlend { 1.0f }, mixBlend { 1.0f };
     std::atomic<float> meterValueDb { 0.0f };
+
+    void applyLookaheadDelay (juce::AudioBuffer<float>& buffer) noexcept
+    {
+        const int numChannels = juce::jmin (2, buffer.getNumChannels());
+        const int numSamples = juce::jmin (buffer.getNumSamples(), lookaheadSidechain.getNumSamples());
+        int w = lookaheadWrite;
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            auto* x = buffer.getWritePointer (ch);
+            auto* sc = lookaheadSidechain.getWritePointer (ch);
+            auto* ring = lookaheadRing.getWritePointer (ch);
+            w = lookaheadWrite;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                sc[i] = x[i];
+                ring[w] = x[i];
+                x[i] = ring[(w - lookaheadDelay) & lookaheadMask];
+                w = (w + 1) & lookaheadMask;
+            }
+        }
+        lookaheadWrite = w;
+    }
+
+    juce::AudioBuffer<float> lookaheadRing, lookaheadSidechain;
+    int lookaheadMask = 0, lookaheadWrite = 0, lookaheadDelay = 0, lookaheadHostSamples = 480, chunkStart = 0;
+    const float* const* currentKey = nullptr;
+
+    struct Glide { const std::atomic<float>* source = nullptr; float value = 0.0f; };
+    static constexpr int glideStep = 8;
+    std::array<Glide, 24> glides {};
+    int numGlides = 0;
+    bool gliding = false;
+    float glideCoeff = 1.0f;
 };
 
 class RackChainEngine : private juce::AsyncUpdater
@@ -760,6 +1046,9 @@ public:
         ceilingOnParam = apvts.getRawParameterValue ("masterCeiling");
         globalPowerParam = apvts.getRawParameterValue ("masterPower");
         oversamplingParam = apvts.getRawParameterValue ("masterOversampling");
+        mixParam = apvts.getRawParameterValue ("masterMix");
+        scSourceParam = apvts.getRawParameterValue ("masterScSource");
+        scGainParam = apvts.getRawParameterValue ("masterScGain");
 
         for (int s = 0; s < VoxalistRack::numSlots; ++s)
         {
@@ -788,6 +1077,19 @@ public:
         oversampler4x->initProcessing ((size_t) maxBlock);
 
         dryScratch.setSize ((int) maxChannels, maxBlock * 4);
+
+        keyOversampler2x = std::make_unique<juce::dsp::Oversampling<float>> (
+            2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+        keyOversampler4x = std::make_unique<juce::dsp::Oversampling<float>> (
+            2, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+        keyOversampler2x->initProcessing ((size_t) maxBlock);
+        keyOversampler4x->initProcessing ((size_t) maxBlock);
+        keyGainSmoothed.reset (spec.sampleRate, 0.02);
+        mixDry.setSize (2, maxBlock * 4);
+        mixRing.setSize (2, VoxalistRack::numSlots * NoiseGateModule::maxDelayRing); // every slot's Lookahead, 4x
+        mixRing.clear();
+        mixRingWrite = 0;
+        mixCurrent = mixParam != nullptr ? juce::jlimit (0.0f, 1.0f, mixParam->load() * 0.01f) : 1.0f;
         dryScratch.clear();
 
         inGainSmoothed.reset (spec.sampleRate, 0.02);
@@ -801,6 +1103,7 @@ public:
         qualitySwitching = false;
 
         prepareSlotsForMode (activeOversamplingMode);
+        applyLookahead();
         qualityFadeSmoothed.setCurrentAndTargetValue (1.0f);
         publishLatencyFor (activeOversamplingMode);
     }
@@ -828,7 +1131,8 @@ public:
     // bypassed = ACTIVE off or host bypass: every slot fades dry and the master gains go to
     // unity, while audio still runs through the oversampler so latency and phase match and
     // the switch crossfades without a click.
-    void process (juce::AudioBuffer<float>& buffer, bool bypassed)
+    // key: the host's sidechain at host rate (2 channels), or nullptr when the bus is off.
+    void process (juce::AudioBuffer<float>& buffer, bool bypassed, juce::AudioBuffer<float>* key = nullptr)
     {
         juce::ScopedNoDenormals noDenormals;
 
@@ -842,7 +1146,11 @@ public:
         const auto active = ! bypassed && readPowerOn();
 
         const auto requestedOs = readOversamplingMode();
-        if (requestedOs != activeOversamplingMode && ! qualitySwitching)
+        bool lookaheadChanged = false;
+        for (const auto& slot : slots)
+            lookaheadChanged = lookaheadChanged || slot.desiredLookaheadHost() != slot.lookaheadHost();
+
+        if ((requestedOs != activeOversamplingMode || lookaheadChanged) && ! qualitySwitching)
         {
             pendingOversamplingMode = requestedOs;
             qualitySwitching = true;
@@ -851,10 +1159,16 @@ public:
 
         if (qualitySwitching && ! qualityFadeSmoothed.isSmoothing() && qualityFadeSmoothed.getCurrentValue() <= 0.0001f)
         {
-            activeOversamplingMode = pendingOversamplingMode;
-            if (oversampler2x != nullptr) oversampler2x->reset();
-            if (oversampler4x != nullptr) oversampler4x->reset();
-            prepareSlotsForMode (activeOversamplingMode);
+            if (pendingOversamplingMode != activeOversamplingMode)
+            {
+                activeOversamplingMode = pendingOversamplingMode;
+                if (oversampler2x != nullptr) oversampler2x->reset();
+                if (oversampler4x != nullptr) oversampler4x->reset();
+                if (keyOversampler2x != nullptr) keyOversampler2x->reset();
+                if (keyOversampler4x != nullptr) keyOversampler4x->reset();
+                prepareSlotsForMode (activeOversamplingMode);
+            }
+            applyLookahead();
             publishLatencyFor (activeOversamplingMode);
             qualitySwitching = false;
             qualityFadeSmoothed.setTargetValue (1.0f);
@@ -893,11 +1207,85 @@ public:
 
         auto* activeOs = activeOversamplingMode == 1 ? oversampler2x.get()
                        : (activeOversamplingMode == 2 ? oversampler4x.get() : nullptr);
+        auto* keyOs = activeOversamplingMode == 1 ? keyOversampler2x.get()
+                    : (activeOversamplingMode == 2 ? keyOversampler4x.get() : nullptr);
+
+        // External key: gained, metered, then oversampled by the same filters as the audio.
+        const bool useKey = key != nullptr && scSourceParam != nullptr && scSourceParam->load (std::memory_order_relaxed) >= 0.5f;
+        keyConnected.store (key != nullptr, std::memory_order_relaxed);
+        std::array<const float*, 2> keyPtrs {};
+        if (useKey)
+        {
+            keyGainSmoothed.setTargetValue (juce::Decibels::decibelsToGain (scGainParam != nullptr ? scGainParam->load (std::memory_order_relaxed) : 0.0f));
+            float peak = 0.0f;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const auto g = keyGainSmoothed.getNextValue();
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const auto v = key->getSample (ch, i) * g;
+                    key->setSample (ch, i, v);
+                    peak = juce::jmax (peak, std::abs (v));
+                }
+            }
+            keyEnv = juce::jmax (peak, keyEnv * blockPeakDecay);
+            if (keyOs != nullptr)
+            {
+                juce::dsp::AudioBlock<float> keyBlock (*key);
+                auto up = keyOs->processSamplesUp (keyBlock);
+                keyPtrs = { up.getChannelPointer (0), up.getChannelPointer (1) };
+            }
+            else
+            {
+                keyPtrs = { key->getReadPointer (0), key->getReadPointer (1) };
+            }
+        }
+        else
+        {
+            keyEnv *= blockPeakDecay;
+        }
+        keyPeak.store (keyEnv, std::memory_order_relaxed);
+        const float* const* keyForSlots = useKey ? keyPtrs.data() : nullptr;
+
+        const auto mixTarget = mixParam != nullptr ? juce::jlimit (0.0f, 1.0f, mixParam->load (std::memory_order_relaxed) * 0.01f) : 1.0f;
+        const auto mixStart = mixCurrent;
+        mixCurrent += (mixTarget - mixCurrent) * (1.0f - std::exp (-(float) numSamples / (0.02f * (float) hostSpec.sampleRate)));
+        if (std::abs (mixTarget - mixCurrent) < 1.0e-4f) mixCurrent = mixTarget;
+        const bool mixing = mixStart < 0.9999f || mixCurrent < 0.9999f;
+
+        const auto runSlots = [&] (juce::AudioBuffer<float>& rack)
+        {
+            const int n = rack.getNumSamples(), nch = juce::jmin (2, rack.getNumChannels());
+            if (mixing)
+                captureMixDry (rack, nch, n);
+            for (auto& slot : slots)
+                slot.process (rack, dryScratch, ! active, keyForSlots);
+            if (mixing)
+            {
+                for (int ch = 0; ch < nch; ++ch)
+                {
+                    auto* y = rack.getWritePointer (ch);
+                    const auto* d = mixDry.getReadPointer (ch);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const auto m = mixStart + (mixCurrent - mixStart) * (float) (i + 1) / (float) n;
+                        y[i] = d[i] + m * (y[i] - d[i]);
+                    }
+                }
+            }
+            else if (mixDelay > 0)
+            {
+                captureMixDry (rack, nch, n); // keep the dry delay line current for the next Mix move
+            }
+        };
 
         if (activeOs != nullptr)
         {
             juce::dsp::AudioBlock<float> baseBlock (buffer);
-            auto upBlock = activeOs->processSamplesUp (baseBlock);
+            // The oversampler is built for two channels; on a mono track its second channel is
+            // silence, which stereo-linked detectors (160, Bus VCA) and Weftline's crosstalk
+            // would read as a real side. Hand the slots only the host's channels.
+            auto upBlock = activeOs->processSamplesUp (baseBlock).getSubsetChannelBlock (0, (size_t) numChannels);
             const auto upChannels = (int) upBlock.getNumChannels();
             const auto upSamples = (int) upBlock.getNumSamples();
 
@@ -908,19 +1296,12 @@ public:
             }
             juce::AudioBuffer<float> upBuffer (channelPtrs.data(), juce::jmin (upChannels, 8), upSamples);
 
-            for (auto& slot : slots)
-            {
-                slot.process (upBuffer, dryScratch, ! active);
-            }
-
+            runSlots (upBuffer);
             activeOs->processSamplesDown (baseBlock);
         }
         else
         {
-            for (auto& slot : slots)
-            {
-                slot.process (buffer, dryScratch, ! active);
-            }
+            runSlots (buffer);
         }
 
         const auto ceilingEnabled = active && ceilingOnParam != nullptr && ceilingOnParam->load (std::memory_order_relaxed) >= 0.5f;
@@ -970,6 +1351,8 @@ public:
 
     double getHostSampleRate() const noexcept { return hostSampleRateAtomic.load (std::memory_order_relaxed); }
     float getInputPeakLeft() const noexcept { return inPeakL.load (std::memory_order_relaxed); }
+    float getKeyPeak() const noexcept { return keyPeak.load (std::memory_order_relaxed); }
+    bool isKeyConnected() const noexcept { return keyConnected.load (std::memory_order_relaxed); }
     float getInputPeakRight() const noexcept { return inPeakR.load (std::memory_order_relaxed); }
     float getOutputPeakLeft() const noexcept { return outPeakL.load (std::memory_order_relaxed); }
     float getOutputPeakRight() const noexcept { return outPeakR.load (std::memory_order_relaxed); }
@@ -983,6 +1366,28 @@ public:
             return 0.0f;
         }
         return slots[(size_t) slotIndex].getMeterDb();
+    }
+
+    // Curve EQ band solo per slot (-1 = off). Monitoring state: never saved or automated.
+    void setCurveEqSolo (int slotIndex, int node) noexcept
+    {
+        if (slotIndex >= 0 && slotIndex < VoxalistRack::numSlots)
+            slots[(size_t) slotIndex].curveEqSolo.store (node, std::memory_order_relaxed);
+    }
+
+    int getCurveEqSolo (int slotIndex) const noexcept
+    {
+        return slotIndex >= 0 && slotIndex < VoxalistRack::numSlots ? slots[(size_t) slotIndex].curveEqSolo.load (std::memory_order_relaxed) : -1;
+    }
+
+    void clearCurveEqSolos() noexcept
+    {
+        for (auto& slot : slots) slot.curveEqSolo.store (-1, std::memory_order_relaxed);
+    }
+
+    const NoiseGateModule::History* getSlotGateHistory (int slotIndex) const noexcept
+    {
+        return slotIndex >= 0 && slotIndex < VoxalistRack::numSlots ? &slots[(size_t) slotIndex].getGateHistory() : nullptr;
     }
 
     const PrePostSpectrumFifo* getSlotSpectrumFifo (int slotIndex) const noexcept
@@ -1014,6 +1419,42 @@ private:
         return juce::jlimit (0, 2, juce::roundToInt (oversamplingParam->load (std::memory_order_relaxed)));
     }
 
+    void applyLookahead()
+    {
+        mixDelay = 0;
+        for (auto& slot : slots)
+        {
+            slot.setLookaheadHost (slot.desiredLookaheadHost());
+            mixDelay += slot.lookaheadHost() * (activeOversamplingMode == 2 ? 4 : activeOversamplingMode == 1 ? 2 : 1);
+        }
+        mixDelay = juce::jmin (mixDelay, mixRing.getNumSamples() - 1);
+        mixRing.clear();
+        mixRingWrite = 0;
+    }
+
+    // Mix's dry path: the rack input at slot rate, delayed by every slot's Lookahead.
+    void captureMixDry (const juce::AudioBuffer<float>& rack, int nch, int n) noexcept
+    {
+        const int size = mixRing.getNumSamples();
+        int w = mixRingWrite;
+        for (int ch = 0; ch < nch; ++ch)
+        {
+            const auto* x = rack.getReadPointer (ch);
+            auto* d = mixDry.getWritePointer (ch);
+            auto* ring = mixRing.getWritePointer (ch);
+            w = mixRingWrite;
+            for (int i = 0; i < n; ++i)
+            {
+                ring[w] = x[i];
+                const int r = w - mixDelay;
+                d[i] = ring[r < 0 ? r + size : r];
+                if (++w == size) w = 0;
+            }
+        }
+        if (nch == 1) mixDry.copyFrom (1, 0, mixDry, 0, 0, n);
+        mixRingWrite = w;
+    }
+
     void prepareSlotsForMode (int osMode)
     {
         const int factor = osMode == 2 ? 4 : (osMode == 1 ? 2 : 1);
@@ -1029,7 +1470,9 @@ private:
     void publishLatencyFor (int osMode)
     {
         const auto* os = osMode == 2 ? oversampler4x.get() : (osMode == 1 ? oversampler2x.get() : nullptr);
-        const auto lat = os != nullptr ? juce::roundToInt (os->getLatencyInSamples()) : 0;
+        auto lat = os != nullptr ? juce::roundToInt (os->getLatencyInSamples()) : 0;
+        for (const auto& slot : slots)
+            lat += slot.lookaheadHost();
         reportedLatencySamples.store (lat, std::memory_order_relaxed);
         if (juce::MessageManager::getInstanceWithoutCreating() != nullptr
             && juce::MessageManager::getInstanceWithoutCreating()->isThisTheMessageThread())
@@ -1051,6 +1494,18 @@ private:
     std::atomic<float>* ceilingOnParam = nullptr;
     std::atomic<float>* globalPowerParam = nullptr;
     std::atomic<float>* oversamplingParam = nullptr;
+    std::atomic<float>* mixParam = nullptr;
+    std::atomic<float>* scSourceParam = nullptr;
+    std::atomic<float>* scGainParam = nullptr;
+
+    std::unique_ptr<juce::dsp::Oversampling<float>> keyOversampler2x, keyOversampler4x;
+    juce::SmoothedValue<float> keyGainSmoothed { 1.0f };
+    float keyEnv = 0.0f;
+    std::atomic<float> keyPeak { 0.0f };
+    std::atomic<bool> keyConnected { false };
+    juce::AudioBuffer<float> mixDry, mixRing;
+    int mixRingWrite = 0, mixDelay = 0;
+    float mixCurrent = 1.0f;
 
     juce::dsp::ProcessSpec hostSpec { 48000.0, 512, 2 };
     std::atomic<double> hostSampleRateAtomic { 48000.0 };

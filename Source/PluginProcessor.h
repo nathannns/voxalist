@@ -40,14 +40,19 @@ public:
     juce::AudioProcessorValueTreeState& getApvts() noexcept { return apvts; }
     const RackChainEngine& getRackEngine() const noexcept { return rackEngine; }
     PresetManager& getPresetManager() noexcept { return presetManager; }
+    EditSession& getEditSession() noexcept { return editSession; }
 
     VoxalistRack::ModuleType getSlotType (int slotIndex) const noexcept;
     void setSlotModuleType (int slotIndex, VoxalistRack::ModuleType newType);
     void swapSlots (int slotA, int slotB);
     void moveSlotInRack (int fromSlot, int toSlot);
-    bool duplicateSlot (int sourceSlot);
     void clearSlot (int slotIndex);
     void resetSlotParameters (int slotIndex);
+
+    // Curve EQ band solo (headphone button): -1 = off. Cleared whenever the rack changes shape.
+    void setCurveEqSolo (int slotIndex, int node) noexcept { rackEngine.setCurveEqSolo (slotIndex, node); }
+    int getCurveEqSolo (int slotIndex) const noexcept { return rackEngine.getCurveEqSolo (slotIndex); }
+    void clearCurveEqSolos() noexcept { rackEngine.clearCurveEqSolos(); }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -56,7 +61,10 @@ private:
 
     juce::AudioProcessorValueTreeState apvts;
     RackChainEngine rackEngine;
+    juce::AudioBuffer<float> keyScratch { 2, 0 }; // sidechain copy, sized in prepareToPlay
+    juce::AudioBuffer<float> keyView;
     PresetManager presetManager { apvts };
+    EditSession editSession { presetManager };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoxalistAudioProcessor)
 };
