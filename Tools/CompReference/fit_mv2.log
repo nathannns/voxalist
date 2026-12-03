@@ -1,0 +1,70 @@
+start: static 1.436, timing 2.848, ripple 45.761, crest 2.542, vocal 1.748 dB
+  it 0 cost 2.2277
+  it 50 cost 0.7880
+  it 100 cost 0.7661
+  it 150 cost 0.7582
+  it 200 cost 0.7410
+  it 250 cost 0.6409
+  it 300 cost 0.6188
+  it 350 cost 0.6169
+static: static 0.317, timing 2.297, ripple 30.096, crest 0.117, vocal 0.530 dB
+  it 0 cost 3.7841
+  it 50 cost 1.8809
+  it 100 cost 1.4726
+  it 150 cost 0.8518
+  it 200 cost 0.8518
+timing: static 0.317, timing 0.767, ripple 1.879, crest 0.117, vocal 0.319 dB
+  it 0 cost 0.4411
+  it 50 cost 0.4208
+  it 100 cost 0.4203
+  it 150 cost 0.4198
+  it 200 cost 0.4197
+static: static 0.270, timing 0.761, ripple 1.900, crest 0.136, vocal 0.321 dB
+  it 0 cost 0.8479
+  it 50 cost 0.8466
+  it 100 cost 0.8466
+timing: static 0.270, timing 0.760, ripple 1.903, crest 0.136, vocal 0.320 dB
+    case 0: 0.340 dB
+    case 1: 0.287 dB
+    case 2: 0.279 dB
+    case 3: 0.286 dB
+    case 4: 0.182 dB
+    case 5: 0.310 dB
+    case 6: 0.279 dB
+    case 7: 0.276 dB
+    case 8: 0.281 dB
+    case 9: 0.243 dB
+    case 10: 0.288 dB
+    case 11: 0.268 dB
+    case 12: 0.270 dB
+    case 13: 0.268 dB
+    case 14: 0.269 dB
+    case 15: 0.278 dB
+    case 16: 0.270 dB
+    case 17: 0.270 dB
+    case 18: 0.255 dB
+    case 19: 0.280 dB
+    case 20: 0.280 dB
+    case 21: 0.279 dB
+    case 22: 0.277 dB
+    case 23: 0.256 dB
+    case 24: 0.117 dB
+    case 25: 0.271 dB
+    case 26: 0.267 dB
+    case 27: 0.163 dB
+    case 28: 0.163 dB
+    case 29: 0.102 dB
+    case 30: 0.102 dB
+    case 31: 0.650 dB
+    case 32: 0.934 dB
+    case 33: 0.904 dB
+    case 34: 0.710 dB
+    case 35: 0.582 dB
+    case 36: 0.689 dB
+    case 37: 3.002 dB
+    case 38: 0.848 dB
+    case 39: 1.063 dB
+    case 40: 0.261 dB
+    case 41: 0.329 dB
+    case 42: 0.362 dB
+../../build/CompReference/mv2_fit mv2_targets.bin > fit_mv2.txt 2> fit_mv2.lo  1203.68s user 5.91s system 572% cpu 3:31.33 total

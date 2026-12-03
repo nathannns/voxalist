@@ -6,7 +6,7 @@
 #include "../PluginProcessor.h"
 #include "VoxalistLookAndFeel.h"
 
-// FabFilter Pro-Q 2 / Waves Renaissance Channel-inspired interactive Curve EQ
+// FabFilter Pro-Q 2 / Waves Renaissance Channel-inspired interactive EQ
 // (low cut + 5 bands + high cut, see CurveEq) & Pre/Post Real-Time Spectrum Analyzer.
 class VisualEQEditor final : public juce::Component
 {
@@ -242,7 +242,7 @@ public:
 
         g.setColour (VoxalistColours::inkOf (*this));
         g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-        g.drawText ("Curve EQ", 18, 8, 160, 24, juce::Justification::centredLeft, false);
+        g.drawText ("EQ", 18, 8, 160, 24, juce::Justification::centredLeft, false);
 
         const auto gf = graphBounds.toFloat();
         if (gf.getWidth() <= 20.0f || gf.getHeight() <= 20.0f)
@@ -526,6 +526,14 @@ private:
         const float zeroY = dbToY (0.0f, r);
         const int numPts = juce::jmax (64, (int) r.getWidth() / 2);
 
+        // The DSP's own designs (bands + low-pass matched to analog), built once per paint.
+        std::array<TptSvf, nb> bandFilters;
+        for (size_t b = 0; b < (size_t) nb; ++b)
+            bandFilters[b].setMatched (bMode[b], sr, bF[b], CurveEq::designQ (bMode[b] != TptSvf::Mode::bell, bQ[b]), bG[b]);
+        TptSvf lpfA, lpfB;
+        lpfA.setMatched (TptSvf::Mode::lowPass, sr, lpfF, lpf24 ? 0.5411961 : 0.70710678);
+        lpfB.setMatched (TptSvf::Mode::lowPass, sr, lpfF, 1.3065630);
+
         std::array<juce::Path, nb> bandFillPaths;
         juce::Path compositeCurve;
         juce::Path compositeFill;
@@ -548,17 +556,17 @@ private:
             double dLpf = 0.0;
             if (lpfOn)
             {
-                dLpf = TptSvf::magnitudeDb (TptSvf::Mode::lowPass, sr, lpfF, lpf24 ? 0.5411961 : 0.70710678, 0.0, hz);
+                dLpf = lpfA.responseDb (sr, hz);
                 if (lpf24)
                 {
-                    dLpf += TptSvf::magnitudeDb (TptSvf::Mode::lowPass, sr, lpfF, 1.3065630, 0.0, hz);
+                    dLpf += lpfB.responseDb (sr, hz);
                 }
             }
 
             double total = dHpf + dLpf;
             for (size_t b = 0; b < (size_t) nb; ++b)
             {
-                const double d = std::abs (bG[b]) > 0.02 ? TptSvf::magnitudeDb (bMode[b], sr, bF[b], bQ[b], bG[b], hz) : 0.0;
+                const double d = std::abs (bG[b]) > 0.02 ? bandFilters[b].responseDb (sr, hz) : 0.0;
                 total += d;
                 const float by = dbToY ((float) d, r);
                 if (p == 0)

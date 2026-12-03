@@ -1,0 +1,195 @@
+puig grid 1/139 {'lb': 2.5, 'la': 0, 'cps': 20}
+puig grid 2/139 {'lb': 5, 'la': 0, 'cps': 20}
+puig grid 3/139 {'lb': 7.5, 'la': 0, 'cps': 20}
+puig grid 4/139 {'lb': 10, 'la': 0, 'cps': 20}
+puig grid 5/139 {'lb': 0, 'la': 2.5, 'cps': 20}
+puig grid 6/139 {'lb': 0, 'la': 5, 'cps': 20}
+puig grid 7/139 {'lb': 0, 'la': 7.5, 'cps': 20}
+puig grid 8/139 {'lb': 0, 'la': 10, 'cps': 20}
+puig grid 9/139 {'lb': 5, 'la': 5, 'cps': 20}
+puig grid 10/139 {'lb': 10, 'la': 10, 'cps': 20}
+puig grid 11/139 {'lb': 10, 'la': 5, 'cps': 20}
+puig grid 12/139 {'lb': 5, 'la': 10, 'cps': 20}
+puig grid 13/139 {'lb': 2.5, 'la': 0, 'cps': 30}
+puig grid 14/139 {'lb': 5, 'la': 0, 'cps': 30}
+puig grid 15/139 {'lb': 7.5, 'la': 0, 'cps': 30}
+puig grid 16/139 {'lb': 10, 'la': 0, 'cps': 30}
+puig grid 17/139 {'lb': 0, 'la': 2.5, 'cps': 30}
+puig grid 18/139 {'lb': 0, 'la': 5, 'cps': 30}
+puig grid 19/139 {'lb': 0, 'la': 7.5, 'cps': 30}
+puig grid 20/139 {'lb': 0, 'la': 10, 'cps': 30}
+puig grid 21/139 {'lb': 5, 'la': 5, 'cps': 30}
+puig grid 22/139 {'lb': 10, 'la': 10, 'cps': 30}
+puig grid 23/139 {'lb': 10, 'la': 5, 'cps': 30}
+puig grid 24/139 {'lb': 5, 'la': 10, 'cps': 30}
+puig grid 25/139 {'lb': 2.5, 'la': 0, 'cps': 60}
+puig grid 26/139 {'lb': 5, 'la': 0, 'cps': 60}
+puig grid 27/139 {'lb': 7.5, 'la': 0, 'cps': 60}
+puig grid 28/139 {'lb': 10, 'la': 0, 'cps': 60}
+puig grid 29/139 {'lb': 0, 'la': 2.5, 'cps': 60}
+puig grid 30/139 {'lb': 0, 'la': 5, 'cps': 60}
+puig grid 31/139 {'lb': 0, 'la': 7.5, 'cps': 60}
+puig grid 32/139 {'lb': 0, 'la': 10, 'cps': 60}
+puig grid 33/139 {'lb': 5, 'la': 5, 'cps': 60}
+puig grid 34/139 {'lb': 10, 'la': 10, 'cps': 60}
+puig grid 35/139 {'lb': 10, 'la': 5, 'cps': 60}
+puig grid 36/139 {'lb': 5, 'la': 10, 'cps': 60}
+puig grid 37/139 {'lb': 2.5, 'la': 0, 'cps': 100}
+puig grid 38/139 {'lb': 5, 'la': 0, 'cps': 100}
+puig grid 39/139 {'lb': 7.5, 'la': 0, 'cps': 100}
+puig grid 40/139 {'lb': 10, 'la': 0, 'cps': 100}
+puig grid 41/139 {'lb': 0, 'la': 2.5, 'cps': 100}
+puig grid 42/139 {'lb': 0, 'la': 5, 'cps': 100}
+puig grid 43/139 {'lb': 0, 'la': 7.5, 'cps': 100}
+puig grid 44/139 {'lb': 0, 'la': 10, 'cps': 100}
+puig grid 45/139 {'lb': 5, 'la': 5, 'cps': 100}
+puig grid 46/139 {'lb': 10, 'la': 10, 'cps': 100}
+puig grid 47/139 {'lb': 10, 'la': 5, 'cps': 100}
+puig grid 48/139 {'lb': 5, 'la': 10, 'cps': 100}
+puig grid 49/139 {'hb': 2.5, 'bw': 5, 'kcs': 3}
+puig grid 50/139 {'hb': 5, 'bw': 5, 'kcs': 3}
+puig grid 51/139 {'hb': 7.5, 'bw': 5, 'kcs': 3}
+puig grid 52/139 {'hb': 10, 'bw': 5, 'kcs': 3}
+puig grid 53/139 {'hb': 10, 'bw': 0, 'kcs': 3}
+puig grid 54/139 {'hb': 10, 'bw': 2.5, 'kcs': 3}
+puig grid 55/139 {'hb': 10, 'bw': 7.5, 'kcs': 3}
+puig grid 56/139 {'hb': 10, 'bw': 10, 'kcs': 3}
+puig grid 57/139 {'hb': 5, 'bw': 0, 'kcs': 3}
+puig grid 58/139 {'hb': 5, 'bw': 10, 'kcs': 3}
+puig grid 59/139 {'hb': 2.5, 'bw': 5, 'kcs': 4}
+puig grid 60/139 {'hb': 5, 'bw': 5, 'kcs': 4}
+puig grid 61/139 {'hb': 7.5, 'bw': 5, 'kcs': 4}
+puig grid 62/139 {'hb': 10, 'bw': 5, 'kcs': 4}
+puig grid 63/139 {'hb': 10, 'bw': 0, 'kcs': 4}
+puig grid 64/139 {'hb': 10, 'bw': 2.5, 'kcs': 4}
+puig grid 65/139 {'hb': 10, 'bw': 7.5, 'kcs': 4}
+puig grid 66/139 {'hb': 10, 'bw': 10, 'kcs': 4}
+puig grid 67/139 {'hb': 5, 'bw': 0, 'kcs': 4}
+puig grid 68/139 {'hb': 5, 'bw': 10, 'kcs': 4}
+puig grid 69/139 {'hb': 2.5, 'bw': 5, 'kcs': 5}
+puig grid 70/139 {'hb': 5, 'bw': 5, 'kcs': 5}
+puig grid 71/139 {'hb': 7.5, 'bw': 5, 'kcs': 5}
+puig grid 72/139 {'hb': 10, 'bw': 5, 'kcs': 5}
+puig grid 73/139 {'hb': 10, 'bw': 0, 'kcs': 5}
+puig grid 74/139 {'hb': 10, 'bw': 2.5, 'kcs': 5}
+puig grid 75/139 {'hb': 10, 'bw': 7.5, 'kcs': 5}
+puig grid 76/139 {'hb': 10, 'bw': 10, 'kcs': 5}
+puig grid 77/139 {'hb': 5, 'bw': 0, 'kcs': 5}
+puig grid 78/139 {'hb': 5, 'bw': 10, 'kcs': 5}
+puig grid 79/139 {'hb': 2.5, 'bw': 5, 'kcs': 8}
+puig grid 80/139 {'hb': 5, 'bw': 5, 'kcs': 8}
+puig grid 81/139 {'hb': 7.5, 'bw': 5, 'kcs': 8}
+puig grid 82/139 {'hb': 10, 'bw': 5, 'kcs': 8}
+puig grid 83/139 {'hb': 10, 'bw': 0, 'kcs': 8}
+puig grid 84/139 {'hb': 10, 'bw': 2.5, 'kcs': 8}
+puig grid 85/139 {'hb': 10, 'bw': 7.5, 'kcs': 8}
+puig grid 86/139 {'hb': 10, 'bw': 10, 'kcs': 8}
+puig grid 87/139 {'hb': 5, 'bw': 0, 'kcs': 8}
+puig grid 88/139 {'hb': 5, 'bw': 10, 'kcs': 8}
+puig grid 89/139 {'hb': 2.5, 'bw': 5, 'kcs': 10}
+puig grid 90/139 {'hb': 5, 'bw': 5, 'kcs': 10}
+puig grid 91/139 {'hb': 7.5, 'bw': 5, 'kcs': 10}
+puig grid 92/139 {'hb': 10, 'bw': 5, 'kcs': 10}
+puig grid 93/139 {'hb': 10, 'bw': 0, 'kcs': 10}
+puig grid 94/139 {'hb': 10, 'bw': 2.5, 'kcs': 10}
+puig grid 95/139 {'hb': 10, 'bw': 7.5, 'kcs': 10}
+puig grid 96/139 {'hb': 10, 'bw': 10, 'kcs': 10}
+puig grid 97/139 {'hb': 5, 'bw': 0, 'kcs': 10}
+puig grid 98/139 {'hb': 5, 'bw': 10, 'kcs': 10}
+puig grid 99/139 {'hb': 2.5, 'bw': 5, 'kcs': 12}
+puig grid 100/139 {'hb': 5, 'bw': 5, 'kcs': 12}
+puig grid 101/139 {'hb': 7.5, 'bw': 5, 'kcs': 12}
+puig grid 102/139 {'hb': 10, 'bw': 5, 'kcs': 12}
+puig grid 103/139 {'hb': 10, 'bw': 0, 'kcs': 12}
+puig grid 104/139 {'hb': 10, 'bw': 2.5, 'kcs': 12}
+puig grid 105/139 {'hb': 10, 'bw': 7.5, 'kcs': 12}
+puig grid 106/139 {'hb': 10, 'bw': 10, 'kcs': 12}
+puig grid 107/139 {'hb': 5, 'bw': 0, 'kcs': 12}
+puig grid 108/139 {'hb': 5, 'bw': 10, 'kcs': 12}
+puig grid 109/139 {'hb': 2.5, 'bw': 5, 'kcs': 16}
+puig grid 110/139 {'hb': 5, 'bw': 5, 'kcs': 16}
+puig grid 111/139 {'hb': 7.5, 'bw': 5, 'kcs': 16}
+puig grid 112/139 {'hb': 10, 'bw': 5, 'kcs': 16}
+puig grid 113/139 {'hb': 10, 'bw': 0, 'kcs': 16}
+puig grid 114/139 {'hb': 10, 'bw': 2.5, 'kcs': 16}
+puig grid 115/139 {'hb': 10, 'bw': 7.5, 'kcs': 16}
+puig grid 116/139 {'hb': 10, 'bw': 10, 'kcs': 16}
+puig grid 117/139 {'hb': 5, 'bw': 0, 'kcs': 16}
+puig grid 118/139 {'hb': 5, 'bw': 10, 'kcs': 16}
+puig grid 119/139 {'ha': 2.5, 'sel': 5}
+puig grid 120/139 {'ha': 5, 'sel': 5}
+puig grid 121/139 {'ha': 7.5, 'sel': 5}
+puig grid 122/139 {'ha': 10, 'sel': 5}
+puig grid 123/139 {'ha': 2.5, 'sel': 10}
+puig grid 124/139 {'ha': 5, 'sel': 10}
+puig grid 125/139 {'ha': 7.5, 'sel': 10}
+puig grid 126/139 {'ha': 10, 'sel': 10}
+puig grid 127/139 {'ha': 2.5, 'sel': 20}
+puig grid 128/139 {'ha': 5, 'sel': 20}
+puig grid 129/139 {'ha': 7.5, 'sel': 20}
+puig grid 130/139 {'ha': 10, 'sel': 20}
+puig grid 131/139 {'lb': 10, 'cps': 60, 'hb': 10, 'kcs': 5, 'bw': 5}
+puig grid 132/139 {'la': 10, 'cps': 100, 'ha': 10, 'sel': 10}
+puig grid 133/139 {'hb': 10, 'kcs': 10, 'bw': 5, 'ha': 10, 'sel': 10}
+puig grid 134/139 {'lb': 10, 'la': 10, 'cps': 30, 'hb': 10, 'kcs': 16, 'bw': 10, 'ha': 10, 'sel': 20}
+puig grid 135/139 {'lb': 7, 'la': 4, 'cps': 100, 'hb': 4, 'kcs': 12, 'bw': 3, 'ha': 2, 'sel': 20}
+puig grid 136/139 {'lb': 3, 'la': 6, 'cps': 20, 'hb': 6, 'kcs': 3, 'bw': 8, 'ha': 5, 'sel': 5}
+puig grid 137/139 {}
+puig grid 138/139 {'bw': 0}
+puig grid 139/139 {'bw': 10}
+puig sweeps 1/56 {'lb': 1, 'cps': 60}
+puig sweeps 2/56 {'la': 1, 'cps': 60}
+puig sweeps 3/56 {'hb': 1, 'kcs': 8, 'bw': 5}
+puig sweeps 4/56 {'ha': 1, 'sel': 10}
+puig sweeps 5/56 {'hb': 10, 'kcs': 8, 'bw': 1}
+puig sweeps 6/56 {'lb': 2, 'cps': 60}
+puig sweeps 7/56 {'la': 2, 'cps': 60}
+puig sweeps 8/56 {'hb': 2, 'kcs': 8, 'bw': 5}
+puig sweeps 9/56 {'ha': 2, 'sel': 10}
+puig sweeps 10/56 {'hb': 10, 'kcs': 8, 'bw': 2}
+puig sweeps 11/56 {'lb': 3, 'cps': 60}
+puig sweeps 12/56 {'la': 3, 'cps': 60}
+puig sweeps 13/56 {'hb': 3, 'kcs': 8, 'bw': 5}
+puig sweeps 14/56 {'ha': 3, 'sel': 10}
+puig sweeps 15/56 {'hb': 10, 'kcs': 8, 'bw': 3}
+puig sweeps 16/56 {'lb': 4, 'cps': 60}
+puig sweeps 17/56 {'la': 4, 'cps': 60}
+puig sweeps 18/56 {'hb': 4, 'kcs': 8, 'bw': 5}
+puig sweeps 19/56 {'ha': 4, 'sel': 10}
+puig sweeps 20/56 {'hb': 10, 'kcs': 8, 'bw': 4}
+puig sweeps 21/56 {'lb': 6, 'cps': 60}
+puig sweeps 22/56 {'la': 6, 'cps': 60}
+puig sweeps 23/56 {'hb': 6, 'kcs': 8, 'bw': 5}
+puig sweeps 24/56 {'ha': 6, 'sel': 10}
+puig sweeps 25/56 {'hb': 10, 'kcs': 8, 'bw': 6}
+puig sweeps 26/56 {'lb': 7, 'cps': 60}
+puig sweeps 27/56 {'la': 7, 'cps': 60}
+puig sweeps 28/56 {'hb': 7, 'kcs': 8, 'bw': 5}
+puig sweeps 29/56 {'ha': 7, 'sel': 10}
+puig sweeps 30/56 {'hb': 10, 'kcs': 8, 'bw': 7}
+puig sweeps 31/56 {'lb': 8, 'cps': 60}
+puig sweeps 32/56 {'la': 8, 'cps': 60}
+puig sweeps 33/56 {'hb': 8, 'kcs': 8, 'bw': 5}
+puig sweeps 34/56 {'ha': 8, 'sel': 10}
+puig sweeps 35/56 {'hb': 10, 'kcs': 8, 'bw': 8}
+puig sweeps 36/56 {'lb': 9, 'cps': 60}
+puig sweeps 37/56 {'la': 9, 'cps': 60}
+puig sweeps 38/56 {'hb': 9, 'kcs': 8, 'bw': 5}
+puig sweeps 39/56 {'ha': 9, 'sel': 10}
+puig sweeps 40/56 {'hb': 10, 'kcs': 8, 'bw': 9}
+puig sweeps 41/56 {'lb': 1, 'cps': 30}
+puig sweeps 42/56 {'lb': 3, 'cps': 30}
+puig sweeps 43/56 {'lb': 6, 'cps': 30}
+puig sweeps 44/56 {'lb': 9, 'cps': 30}
+puig sweeps 45/56 {'la': 1, 'cps': 100}
+puig sweeps 46/56 {'la': 3, 'cps': 100}
+puig sweeps 47/56 {'la': 6, 'cps': 100}
+puig sweeps 48/56 {'la': 9, 'cps': 100}
+puig sweeps 49/56 {'hb': 1, 'kcs': 16, 'bw': 10}
+puig sweeps 50/56 {'hb': 3, 'kcs': 16, 'bw': 10}
+puig sweeps 51/56 {'hb': 6, 'kcs': 16, 'bw': 10}
+puig sweeps 52/56 {'hb': 9, 'kcs': 16, 'bw': 10}
+puig sweeps 53/56 {'ha': 1, 'sel': 20}
+puig sweeps 54/56 {'ha': 3, 'sel': 20}
+puig sweeps 55/56 {'ha': 6, 'sel': 20}
+puig sweeps 56/56 {'ha': 9, 'sel': 20}

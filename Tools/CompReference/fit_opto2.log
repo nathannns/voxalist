@@ -1,0 +1,30 @@
+static+hf: start 5.394 (static 3.800, hf 3.829)
+  it 0 cost 5.2139
+  it 50 cost 2.9415
+  it 100 cost 2.6127
+  it 150 cost 2.3606
+  it 200 cost 2.2550
+  it 250 cost 2.2042
+  it 300 cost 2.1147
+  it 350 cost 2.0090
+  it 400 cost 1.9763
+  it 450 cost 1.8900
+static+hf: end static 0.688, hf 1.757
+timing: start 0.504
+  it 0 cost 0.4741
+  it 50 cost 0.2344
+  it 100 cost 0.2128
+  it 150 cost 0.2039
+  it 200 cost 0.2039
+  it 250 cost 0.2039
+  it 300 cost 0.2039
+  it 350 cost 0.2039
+timing: end 0.204
+static+hf: start 1.997 (static 0.729, hf 1.859)
+  it 0 cost 1.8405
+  it 50 cost 1.8060
+  it 100 cost 1.7860
+  it 150 cost 1.7814
+  it 200 cost 1.7803
+  it 250 cost 1.7786
+static+hf: end static 0.818, hf 1.579

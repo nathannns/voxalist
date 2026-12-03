@@ -1,0 +1,16 @@
+timing: start 0.708 dB
+  it 0 cost 0.7085
+  it 50 cost 0.6150
+  it 100 cost 0.6108
+  it 150 cost 0.6106
+  it 200 cost 0.6103
+  it 250 cost 0.6103
+  it 300 cost 0.6103
+  it 350 cost 0.6103
+  it 400 cost 0.6103
+  it 450 cost 0.6103
+  it 500 cost 0.6103
+  it 550 cost 0.6103
+  it 600 cost 0.6103
+  it 650 cost 0.6103
+timing: end 0.610 dB

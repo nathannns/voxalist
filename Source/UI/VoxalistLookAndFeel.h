@@ -32,32 +32,31 @@ namespace VoxalistColours
     // on the face (ivory or cobalt ink, >= 4.5:1 on every strip).
     struct StripStyle { juce::Colour face, knob; };
 
-    inline StripStyle stripStyleFor (VoxalistRack::ModuleType type)
+    // fetBlue: FET 76 on its Blue revision wears a blue face (Black revision stays black).
+    inline StripStyle stripStyleFor (VoxalistRack::ModuleType type, bool fetBlue = false)
     {
         using MT = VoxalistRack::ModuleType;
         const juce::Colour ivory { 0xfff6f4f1 }, navy { 0xff1f3760 }, red { 0xffd63a3f }, orange { 0xfff26b2c },
-                           cream { 0xffefe3c8 }, deepTeal { 0xff1e6b6b }, blush { 0xfff4b6c6 }, black { 0xff1d1e23 };
+                           cream { 0xffefe3c8 }, deepTeal { 0xff1e6b6b }, blush { 0xfff4b6c6 }, black { 0xff1d1e23 }, fetBlueFace { 0xff1a6bb8 };
         switch (type)
         {
             case MT::visualEq:   return { juce::Colour (0xff2f5fb4), ivory };                    // cobalt
-            case MT::graphicEq:  return { juce::Colour (0xff9cc8ee), navy };                     // sky
+            case MT::dynamicEq:  return { juce::Colour (0xff9cc8ee), navy };                     // sky
             case MT::toneShaper: return { juce::Colour (0xff2aa596), navy };                     // teal
             case MT::deEsser:    return { blush, juce::Colour (0xffd4509a) };                    // blush
             case MT::platComp:   return { juce::Colour (0xffb9a6e3), navy };                     // lilac
-            case MT::redVca:     return { juce::Colour (0xffc93339), juce::Colour (0xfff7974a) }; // red
             case MT::classic160: return { juce::Colour (0xffedbb30), juce::Colour (0xff2e8c45) }; // yellow
             case MT::busVca:     return { navy, orange };                                        // navy
-            case MT::blackFet:   return { black, red };                                          // black
-            case MT::silverFet:  return { juce::Colour (0xffc9ced6), black };                    // silver
+            case MT::blackFet:   return { fetBlue ? fetBlueFace : black, red };                  // black / Blue revision blue
             case MT::opto2A:     return { deepTeal, cream };                                     // deep teal
-            case MT::opto3A:     return { juce::Colour (0xffe26fb4), ivory };                    // pink
+            case MT::opto3A:     return { juce::Colour (0xffc3c7ce), red };                      // brushed silver
+            case MT::dynamix:    return { juce::Colour (0xfff0b882), navy };                     // warm apricot (Threadline Dynamix)
+            case MT::vocalRider: return { juce::Colour (0xff8fd3c1), juce::Colour (0xff1d1e23) };  // mint, black knobs
+            case MT::renVox:     return { juce::Colour (0xff6e2338), juce::Colour (0xffe8b858) }; // Renaissance burgundy + gold
             case MT::saturation: return { orange, navy };                                        // orange
             case MT::noiseGate:  return { juce::Colour (0xff6a45a8), blush };                    // purple
-            case MT::tones:      return { juce::Colour (0xff287a3c), juce::Colour (0xffedbb30) }; // green
-            case MT::redface:    return { juce::Colour (0xff51708e), red };                      // console grey-blue
-            case MT::weftline:   return { cream, deepTeal };                                     // cream
-            case MT::desk:       return { juce::Colour (0xffb5523b), cream };                    // brick
-            case MT::tape:       return { juce::Colour (0xffa7dcc2), red };                      // mint
+            case MT::pultec:     return { juce::Colour (0xff7f97ad), black };                    // EQP-1A steel blue, black knobs
+            case MT::neve73:     return { juce::Colour (0xff3f5770), red };                      // 1073 slate blue, red (the gain switch)
             case MT::empty:
             case MT::count:      break;
         }
@@ -105,9 +104,9 @@ namespace VoxalistColours
     inline juce::Colour inkOf (const juce::Component& c)  { return c.findColour (stripInkColourId, true); }
     inline juce::Colour faceOf (const juce::Component& c) { return c.findColour (stripFaceColourId, true); }
 
-    inline void applyStripStyle (juce::Component& c, VoxalistRack::ModuleType type)
+    inline void applyStripStyle (juce::Component& c, VoxalistRack::ModuleType type, bool fetBlue = false)
     {
-        const auto s = stripStyleFor (type);
+        const auto s = stripStyleFor (type, fetBlue);
         c.setColour (stripFaceColourId, s.face);
         c.setColour (stripKnobColourId, s.knob);
         c.setColour (stripInkColourId, inkOn (s.face));
@@ -513,6 +512,81 @@ public:
     }
 };
 
+// MUTE beside the power ring: same well, a speaker; muted = red ring + a cross over the speaker.
+class MuteButton final : public juce::ToggleButton
+{
+public:
+    MuteButton()
+    {
+        setClickingTogglesState (true);
+        setWantsKeyboardFocus (true);
+        setMouseClickGrabsKeyboardFocus (false);
+        setTitle ("Mute");
+        setTooltip ("Mute: silences the whole output (modules keep running)");
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        juce::ToggleButton::mouseUp (e);
+        giveAwayKeyboardFocus();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto diameter = (float) juce::jmin (getWidth(), getHeight()) - 4.0f;
+        auto bounds = getLocalBounds().toFloat().withSizeKeepingCentre (diameter, diameter);
+        if (isDown()) bounds.translate (0.0f, 1.0f);
+
+        const auto muted = getToggleState();
+        const auto hovered = isMouseOver() && isEnabled();
+        const auto ink = muted ? juce::Colour (0xffe0533f) : VoxalistBar::hover;
+
+        g.setColour (VoxalistBar::well.brighter (hovered ? 0.08f : 0.0f));
+        g.fillEllipse (bounds);
+        if (hovered)
+        {
+            g.setColour (VoxalistBar::hover);
+            g.drawEllipse (bounds, 1.5f);
+        }
+        auto ring = bounds.reduced (7.0f);
+        g.setColour (ink.withAlpha (muted ? 0.28f : 0.10f));
+        g.fillEllipse (ring);
+        g.setColour (ink);
+        g.drawEllipse (ring, 2.5f);
+
+        // speaker: box + cone, then waves (live) or a cross (muted)
+        const auto r = ring.reduced (ring.getWidth() * 0.24f);
+        const auto u = r.getWidth() / 10.0f;
+        juce::Path speaker;
+        speaker.startNewSubPath (r.getX() + 0.5f * u, r.getCentreY() - 1.6f * u);
+        speaker.lineTo (r.getX() + 2.4f * u, r.getCentreY() - 1.6f * u);
+        speaker.lineTo (r.getX() + 5.0f * u, r.getCentreY() - 4.2f * u);
+        speaker.lineTo (r.getX() + 5.0f * u, r.getCentreY() + 4.2f * u);
+        speaker.lineTo (r.getX() + 2.4f * u, r.getCentreY() + 1.6f * u);
+        speaker.lineTo (r.getX() + 0.5f * u, r.getCentreY() + 1.6f * u);
+        speaker.closeSubPath();
+        g.fillPath (speaker);
+        const auto x0 = r.getX() + 6.6f * u, cy = r.getCentreY();
+        if (muted)
+        {
+            g.drawLine (x0, cy - 2.2f * u, x0 + 3.4f * u, cy + 2.2f * u, 2.2f);
+            g.drawLine (x0, cy + 2.2f * u, x0 + 3.4f * u, cy - 2.2f * u, 2.2f);
+        }
+        else
+        {
+            juce::Path waves;
+            waves.addCentredArc (r.getX() + 5.0f * u, cy, 2.6f * u, 2.6f * u, 0.0f, juce::degreesToRadians (50.0f), juce::degreesToRadians (130.0f), true);
+            waves.addCentredArc (r.getX() + 5.0f * u, cy, 4.6f * u, 4.6f * u, 0.0f, juce::degreesToRadians (50.0f), juce::degreesToRadians (130.0f), true);
+            g.strokePath (waves, juce::PathStrokeType (1.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        if (hasKeyboardFocus (true))
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.75f));
+            g.drawEllipse (bounds.reduced (1.5f), 1.5f);
+        }
+    }
+};
+
 namespace VoxalistMenus
 {
     inline juce::Component* activeAnchor = nullptr;
@@ -547,43 +621,33 @@ namespace VoxalistMenus
 
         {
             juce::PopupMenu eqSub;
-            eqSub.addItem (10 + (int) MT::visualEq,   "Curve EQ", true, currentType == MT::visualEq);
-            eqSub.addItem (10 + (int) MT::graphicEq,  "10-Band",  true, currentType == MT::graphicEq);
-            eqSub.addItem (10 + (int) MT::toneShaper, "Air Tone", true, currentType == MT::toneShaper);
-            eqSub.addSeparator();
-            eqSub.addItem (10 + (int) MT::tones,      "Tones",    true, currentType == MT::tones);
-            eqSub.addItem (10 + (int) MT::redface,    "Redface",  true, currentType == MT::redface);
-            eqSub.addItem (10 + (int) MT::weftline,   "Weftline", true, currentType == MT::weftline);
+            eqSub.addItem (10 + (int) MT::visualEq,   "EQ",   true, currentType == MT::visualEq);
+            eqSub.addItem (10 + (int) MT::dynamicEq,  "Dynamic EQ", true, currentType == MT::dynamicEq);
+            eqSub.addItem (10 + (int) MT::toneShaper, "Tone",   true, currentType == MT::toneShaper);
+            eqSub.addItem (10 + (int) MT::pultec,     "EQ 1A",  true, currentType == MT::pultec);
+            eqSub.addItem (10 + (int) MT::neve73,     "EQ 73",  true, currentType == MT::neve73);
             root.addSubMenu ("EQ & Tone", eqSub);
         }
         {
             juce::PopupMenu fltSub;
-            fltSub.addItem (10 + (int) MT::noiseGate, "Noise Gate", true, currentType == MT::noiseGate);
-            fltSub.addItem (10 + (int) MT::deEsser,   "Silk DS",    true, currentType == MT::deEsser);
+            fltSub.addItem (10 + (int) MT::noiseGate, "Gate", true, currentType == MT::noiseGate);
+            fltSub.addItem (10 + (int) MT::deEsser,   "De-Esser",    true, currentType == MT::deEsser);
             root.addSubMenu ("Filter", fltSub);
         }
         {
             juce::PopupMenu dynSub;
-            dynSub.addItem (10 + (int) MT::platComp,   "Plat Comp",  true, currentType == MT::platComp);
-            dynSub.addSeparator();
-            dynSub.addItem (10 + (int) MT::redVca,     "Red VCA",    true, currentType == MT::redVca);
-            dynSub.addItem (10 + (int) MT::classic160, "160 VCA",    true, currentType == MT::classic160);
-            dynSub.addItem (10 + (int) MT::busVca,     "Bus VCA",    true, currentType == MT::busVca);
-            dynSub.addSeparator();
-            dynSub.addItem (10 + (int) MT::blackFet,   "Black FET",  true, currentType == MT::blackFet);
-            dynSub.addItem (10 + (int) MT::silverFet,  "Silver FET", true, currentType == MT::silverFet);
-            dynSub.addSeparator();
-            dynSub.addItem (10 + (int) MT::opto2A,     "2A Opto",    true, currentType == MT::opto2A);
-            dynSub.addItem (10 + (int) MT::opto3A,     "3A Opto",    true, currentType == MT::opto3A);
+            dynSub.addItem (10 + (int) MT::platComp,   "Comp", true, currentType == MT::platComp);
+            dynSub.addItem (10 + (int) MT::classic160, "VCA 160",   true, currentType == MT::classic160);
+            dynSub.addItem (10 + (int) MT::busVca,     "Bus Comp",   true, currentType == MT::busVca);
+            dynSub.addItem (10 + (int) MT::blackFet,   "FET 76", true, currentType == MT::blackFet);
+            dynSub.addItem (10 + (int) MT::opto2A,     "Opto 2A",   true, currentType == MT::opto2A);
+            dynSub.addItem (10 + (int) MT::opto3A,     "Opto 3A",   true, currentType == MT::opto3A);
+            dynSub.addItem (10 + (int) MT::dynamix,    "Dynamix",   true, currentType == MT::dynamix);
+            dynSub.addItem (10 + (int) MT::vocalRider, "Rider",       true, currentType == MT::vocalRider);
+            dynSub.addItem (10 + (int) MT::renVox,     "Rebirth",   true, currentType == MT::renVox);
             root.addSubMenu ("Compressors", dynSub);
         }
-        {
-            juce::PopupMenu satSub;
-            satSub.addItem (10 + (int) MT::saturation, "Glow Sat",   true, currentType == MT::saturation);
-            satSub.addItem (10 + (int) MT::desk,       "Desk",       true, currentType == MT::desk);
-            satSub.addItem (10 + (int) MT::tape,       "Tape",       true, currentType == MT::tape);
-            root.addSubMenu ("Saturation", satSub);
-        }
+        root.addItem (10 + (int) MT::saturation, "Saturation", true, currentType == MT::saturation);
 
         if (currentType != MT::empty)
         {
@@ -603,6 +667,140 @@ namespace VoxalistMenus
                     cb (result);
                 }
             });
+    }
+}
+
+// Reference-look faders (Dynamix = MV2, Rebirth = RVox, Rider = Vocal Rider): the slot can be a level meter,
+// the cap is the reference's. Shared by FaderSlider and Rider's live RIDER display.
+namespace VoxalistFaders
+{
+    enum class Cap { valueBox, ring, badge, ribbed, ribbedLarge, ribbedTab };
+
+    inline const juce::Colour well { 0xff15192a }, cream { 0xfff3f1ec }, yellow { 0xffe6d34a }, red { 0xffd63a3f },
+                              orange { 0xfff39a2b }, ribbedLight { 0xffe8e6e1 }, ribbedDark = well.brighter (0.3f);
+
+    // Plain slot colour: near-black on light faces, pale on dark ones.
+    inline juce::Colour slotFor (juce::Colour face)
+    {
+        return VoxalistColours::relativeLuminance (face) > 0.18f ? juce::Colour (0xff1d1e23) : juce::Colour (0xffe9e6df).withAlpha (0.80f);
+    }
+
+    inline void softShadow (juce::Graphics& g, const juce::Path& p, float radius, float dy, float alpha = 0.35f)
+    {
+        juce::DropShadow (juce::Colours::black.withAlpha (alpha), juce::roundToInt (radius), { 0, juce::roundToInt (dy) }).drawForPath (g, p);
+    }
+
+    inline juce::Point<float> capSize (Cap cap) noexcept // along, across the travel
+    {
+        switch (cap)
+        {
+            case Cap::valueBox:    return { 15.0f, 32.0f };
+            case Cap::ring:        return { 17.0f, 17.0f };
+            case Cap::badge:       return { 18.0f, 42.0f };
+            case Cap::ribbed:      return { 10.0f, 22.0f };
+            case Cap::ribbedLarge: return { 22.0f, 28.0f };
+            case Cap::ribbedTab:   return { 9.0f, 17.0f };
+        }
+        return { 10.0f, 22.0f };
+    }
+
+    // label: the value a valueBox / badge cap carries.
+    inline void drawCap (juce::Graphics& g, juce::Point<float> centre, bool vertical, Cap cap, juce::Colour accent, const juce::String& label = {})
+    {
+        const auto size = capSize (cap);
+        const auto r = juce::Rectangle<float> (vertical ? size.y : size.x, vertical ? size.x : size.y).withCentre (centre);
+        const auto drawLabel = [&] (float fontSize)
+        {
+            g.setColour (cream);
+            g.setFont (juce::FontOptions (fontSize, juce::Font::bold));
+            g.drawText (label, r, juce::Justification::centred, false);
+        };
+        juce::Path p;
+        switch (cap)
+        {
+            case Cap::valueBox: // MV2: a dark box carrying the value
+                p.addRoundedRectangle (r, 3.0f);
+                softShadow (g, p, 4.0f, 1.5f);
+                g.setColour (well); g.fillPath (p);
+                g.setColour (juce::Colours::white.withAlpha (0.14f));
+                g.drawHorizontalLine (juce::roundToInt (r.getY() + 1.0f), r.getX() + 2.0f, r.getRight() - 2.0f);
+                drawLabel (8.5f);
+                break;
+            case Cap::ring: // RVox: an open ring with a bar across
+                p.addEllipse (r.reduced (1.1f));
+                softShadow (g, p, 3.0f, 1.0f, 0.25f);
+                g.setColour (accent); g.strokePath (p, juce::PathStrokeType (2.2f));
+                g.setColour (cream); g.fillRect (juce::Rectangle<float> (r.getWidth() * 0.5f, 1.5f).withCentre (centre));
+                break;
+            case Cap::badge: // RVox Comp: an oval badge carrying the value
+                p.addRoundedRectangle (r, juce::jmin (r.getWidth(), r.getHeight()) * 0.5f);
+                softShadow (g, p, 4.0f, 1.5f);
+                g.setColour (well.brighter (0.25f)); g.fillPath (p);
+                g.setColour (accent); g.strokePath (p, juce::PathStrokeType (2.0f));
+                drawLabel (9.0f);
+                break;
+            case Cap::ribbed:
+            case Cap::ribbedLarge:
+            case Cap::ribbedTab: // Vocal Rider: a ribbed block with a red index line
+            {
+                p.addRoundedRectangle (r, 2.5f);
+                softShadow (g, p, 4.0f, 1.5f);
+                g.setColour (accent); g.fillPath (p);
+                g.setColour (accent.darker (0.35f)); g.strokePath (p, juce::PathStrokeType (1.0f));
+                g.setColour (VoxalistColours::relativeLuminance (accent) > 0.4f ? juce::Colours::black.withAlpha (0.18f) : juce::Colours::white.withAlpha (0.18f));
+                const int ribs = r.getHeight() > 16.0f ? 6 : 4;
+                for (int k = 1; k < ribs; ++k)
+                    g.drawHorizontalLine (juce::roundToInt (r.getY() + r.getHeight() * (float) k / (float) ribs), r.getX() + 2.0f, r.getRight() - 2.0f);
+                g.setColour (red);
+                g.fillRect (r.getX() + 2.0f, centre.y - 0.6f, r.getWidth() - 4.0f, 1.2f);
+                break;
+            }
+        }
+    }
+
+    // A level meter in the slot: a dark well, filled fill01 of the way from the bottom / left (or the top).
+    inline void drawMeter (juce::Graphics& g, juce::Rectangle<float> r, float fill01, bool fromTop, juce::Colour c)
+    {
+        const float radius = juce::jmin (r.getWidth(), r.getHeight()) * 0.4f;
+        g.setColour (well); g.fillRoundedRectangle (r, radius);
+        const auto in = r.reduced (1.5f);
+        const bool vertical = r.getHeight() > r.getWidth();
+        const float f = juce::jlimit (0.0f, 1.0f, fill01);
+        const auto filled = vertical ? (fromTop ? in.withHeight (in.getHeight() * f) : in.withTrimmedTop (in.getHeight() * (1.0f - f)))
+                                     : in.withWidth (in.getWidth() * f);
+        g.setColour (c); g.fillRoundedRectangle (filled, radius);
+    }
+
+    // RVox's Comp well: the reduction in red from the top, over a line and a number every 6 dB (36 dB full).
+    inline void drawReductionWell (juce::Graphics& g, juce::Rectangle<float> r, float fill01)
+    {
+        g.setColour (well); g.fillRoundedRectangle (r, 8.0f);
+        const auto in = r.reduced (3.0f);
+        g.setColour (juce::Colour (0xff23324a)); g.fillRoundedRectangle (in, 6.0f);
+        g.setColour (juce::Colour (0xff7b1f26)); g.fillRoundedRectangle (in.withHeight (in.getHeight() * juce::jlimit (0.0f, 1.0f, fill01)), 6.0f);
+        g.setFont (juce::FontOptions (7.0f, juce::Font::bold));
+        for (int k = 1; k < 6; ++k)
+        {
+            const float y = in.getY() + in.getHeight() * (float) k / 6.0f;
+            g.setColour (juce::Colours::white.withAlpha (0.10f));
+            g.drawHorizontalLine (juce::roundToInt (y), in.getX(), in.getRight());
+            g.setColour (cream.withAlpha (0.5f));
+            g.drawText (juce::String (k * 6), juce::Rectangle<float> (in.getX() + 3.0f, y - 9.0f, 16.0f, 9.0f), juce::Justification::centredLeft, false);
+        }
+    }
+
+    // Faint scale marks (no numbers) at x, from y0 to y1, on one side (-1 left, +1 right); a stronger one at the middle.
+    inline void drawMarks (juce::Graphics& g, float x, float y0, float y1, int side, juce::Colour ink, bool centreMark)
+    {
+        const float x0 = side < 0 ? x - 4.0f : x;
+        g.setColour (ink.withAlpha (0.28f));
+        for (int k = 0; k < 9; ++k)
+            g.fillRect (x0, y0 + (y1 - y0) * (float) k / 8.0f - 0.5f, 4.0f, 1.0f);
+        if (centreMark)
+        {
+            g.setColour (ink.withAlpha (0.6f));
+            g.fillRect (side < 0 ? x - 7.0f : x, 0.5f * (y0 + y1) - 0.75f, 7.0f, 1.5f);
+        }
     }
 }
 
@@ -749,94 +947,44 @@ public:
         const bool darkSurface = slider.isColourSpecified (juce::Slider::rotarySliderOutlineColourId);
         const auto ink = VoxalistColours::inkOf (slider);
 
-        // Flat track + value arc in the strip's ink (sharp butt ends, no glow).
+        // Thin rounded track + value arc in the strip's ink (from 12 o'clock on bipolar pots).
         const auto arcR = radius + 3.0f;
-        juce::Path bgArc;
-        bgArc.addCentredArc (cx, cy, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
-        g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderOutlineColourId) : ink.withAlpha (0.25f));
-        g.strokePath (bgArc, juce::PathStrokeType (2.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
-
         const auto bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0
                           && std::abs (slider.getMinimum() + slider.getMaximum()) < 0.01;
         const auto anchor = bipolar ? (rotaryStartAngle + rotaryEndAngle) * 0.5f : rotaryStartAngle;
-
-        // 12-o'clock centre detent tick on bipolar pots.
-        if (bipolar)
-        {
-            g.setColour (darkSurface ? VoxalistColours::textCream.withAlpha (0.38f) : ink.withAlpha (0.45f));
-            const float mx = cx + std::sin (anchor) * (arcR + 3.0f);
-            const float my = cy - std::cos (anchor) * (arcR + 3.0f);
-            g.fillRect (mx - 1.0f, my - 2.0f, 2.0f, 3.5f);
-        }
-
+        const juce::PathStrokeType arcStroke (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+        juce::Path track;
+        track.addCentredArc (cx, cy, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
+        g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderOutlineColourId) : ink.withAlpha (0.18f));
+        g.strokePath (track, arcStroke);
         if (std::abs (angle - anchor) > 0.01f)
         {
-            juce::Path valArc;
-            valArc.addCentredArc (cx, cy, arcR, arcR, 0.0f, anchor, angle, true);
-            g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderFillColourId) : ink);
-            g.strokePath (valArc, juce::PathStrokeType (2.8f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+            juce::Path value;
+            value.addCentredArc (cx, cy, arcR, arcR, 0.0f, anchor, angle, true);
+            g.setColour (darkSurface ? slider.findColour (juce::Slider::rotarySliderFillColourId) : ink.withAlpha (0.75f));
+            g.strokePath (value, arcStroke);
         }
 
-        // Solid flat knob: the strip's knob colour (or the slider's own fill, e.g. Curve EQ
-        // band colours), a darker rim, and a rounded pointer in whichever ink reads on it.
+        // Solid disc on a soft drop shadow, a faint darker edge, and a small dot pointer near the rim
+        // (white on coloured / dark knobs, near-black on light ones). Knob colour: the strip's, or the
+        // slider's own fill (e.g. EQ band colours); cream on dark surfaces.
         const auto knobCol = darkSurface ? VoxalistColours::textCream
                            : slider.isColourSpecified (juce::Slider::rotarySliderFillColourId)
                                ? slider.findColour (juce::Slider::rotarySliderFillColourId)
                                : slider.findColour (VoxalistColours::stripKnobColourId, true);
-        const auto outerR = radius - 0.8f;
+        const auto r = radius - 1.0f;
+        juce::Path disc;
+        disc.addEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.36f), juce::roundToInt (r * 0.18f + 2.0f),
+                          { 0, juce::roundToInt (r * 0.05f + 1.0f) }).drawForPath (g, disc);
         g.setColour (knobCol);
-        g.fillEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f);
-        g.setColour (knobCol.darker (0.45f));
-        g.drawEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f, 1.2f);
+        g.fillPath (disc);
+        g.setColour (knobCol.darker (0.30f).withAlpha (0.8f));
+        g.strokePath (disc, juce::PathStrokeType (1.0f));
 
-        const float ptrW = juce::jmax (2.6f, outerR * 0.12f);
-        juce::Path pointer;
-        pointer.addRoundedRectangle (-ptrW * 0.5f, -outerR * 0.86f, ptrW, outerR * 0.58f, ptrW * 0.5f);
-        g.setColour (VoxalistColours::inkOn (knobCol));
-        g.fillPath (pointer, juce::AffineTransform::rotation (angle).translated (cx, cy));
-    }
-
-    void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
-                           float sliderPos, float, float,
-                           const juce::Slider::SliderStyle style, juce::Slider& slider) override
-    {
-        if (style != juce::Slider::LinearVertical)
-        {
-            juce::LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
-            return;
-        }
-
-        const auto b = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
-        const auto cx = b.getCentreX();
-        const auto topY = b.getY() + 8.0f;
-        const auto botY = b.getBottom() - 8.0f;
-        const auto midY = (topY + botY) * 0.5f;
-
-        const auto ink = VoxalistColours::inkOf (slider);
-        g.setColour (ink.withAlpha (0.28f));
-        g.drawHorizontalLine (juce::roundToInt (midY), cx - 8.0f, cx + 8.0f);
-
-        g.setColour (ink.withAlpha (0.30f));
-        g.fillRect (cx - 2.0f, topY, 4.0f, botY - topY);
-
-        const auto pos = juce::jlimit (topY, botY, sliderPos);
-        const auto fillTop = juce::jmin (midY, pos);
-        const auto fillH = std::abs (pos - midY);
-        if (fillH > 0.8f)
-        {
-            g.setColour (ink);
-            g.fillRect (cx - 2.0f, fillTop, 4.0f, fillH);
-        }
-
-        // Flat fader cap in the strip's knob colour with a contrasting index line.
-        const auto capCol = slider.findColour (VoxalistColours::stripKnobColourId, true);
-        juce::Rectangle<float> cap (cx - 8.5f, pos - 5.0f, 17.0f, 10.0f);
-        g.setColour (capCol);
-        g.fillRect (cap);
-        g.setColour (capCol.darker (0.45f));
-        g.drawRect (cap, 1.0f);
-        g.setColour (VoxalistColours::inkOn (capCol));
-        g.drawLine (cap.getX() + 3.0f, pos, cap.getRight() - 3.0f, pos, 1.5f);
+        const auto dotR = juce::jmax (1.8f, r * 0.075f), d = r * 0.74f;
+        g.setColour (VoxalistColours::relativeLuminance (knobCol) > 0.55f ? juce::Colour (0xff1d1e23) : juce::Colour (0xfff6f4f1));
+        g.fillEllipse (cx + std::sin (angle) * d - dotR, cy - std::cos (angle) * d - dotR, dotR * 2.0f, dotR * 2.0f);
     }
 };
 

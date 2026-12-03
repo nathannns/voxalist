@@ -1,0 +1,39 @@
+static+hf: start 1.850 (static 1.258, hf 1.357)
+  it 0 cost 1.5847
+  it 50 cost 0.9502
+  it 100 cost 0.7833
+  it 150 cost 0.5995
+  it 200 cost 0.5138
+  it 250 cost 0.4660
+  it 300 cost 0.4563
+  it 350 cost 0.4485
+  it 400 cost 0.4380
+  it 450 cost 0.4326
+static+hf: end static 0.115, hf 0.412
+timing: start 0.241
+  it 0 cost 0.2079
+  it 50 cost 0.1394
+  it 100 cost 0.1301
+  it 150 cost 0.1297
+  it 200 cost 0.1293
+  it 250 cost 0.1293
+  it 300 cost 0.1293
+  it 350 cost 0.1293
+timing: end 0.129
+static+hf: start 0.444 (static 0.125, hf 0.426)
+  it 0 cost 0.4317
+  it 50 cost 0.4195
+  it 100 cost 0.4141
+  it 150 cost 0.4128
+  it 200 cost 0.4120
+  it 250 cost 0.4116
+static+hf: end static 0.109, hf 0.397
+harm: start harmonics 116.586, response 0.183
+  it 0 cost 64.2722
+  it 50 cost 9.0688
+  it 100 cost 8.9132
+  it 150 cost 8.9128
+  it 200 cost 8.9127
+  it 250 cost 8.9127
+harm: end harmonics 8.667, response 0.693
+../../build/CompReference/opto_fit opto3_targets.bin 3a > fit_opto3a.txt 2>   2394.57s user 9.21s system 482% cpu 8:17.73 total

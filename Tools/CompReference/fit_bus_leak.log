@@ -1,0 +1,65 @@
+start: static 0.245, timing 0.567, ripple 4.058, crest 0.407, vocal 1.498 dB
+  it 0 cost 1.4854
+  it 50 cost 1.1863
+  it 100 cost 1.0673
+  it 150 cost 0.9969
+  it 200 cost 0.9416
+  it 250 cost 0.9372
+  it 300 cost 0.9351
+  it 350 cost 0.9339
+  it 400 cost 0.9317
+  it 450 cost 0.9305
+static: static 0.582, timing 0.580, ripple 4.152, crest 1.205, vocal 0.586 dB
+  it 0 cost 0.6672
+  it 50 cost 0.4789
+  it 100 cost 0.3905
+  it 150 cost 0.3689
+  it 200 cost 0.3581
+  it 250 cost 0.3557
+  it 300 cost 0.3548
+  it 350 cost 0.3542
+  it 400 cost 0.3532
+  it 450 cost 0.3531
+  it 500 cost 0.3529
+  it 550 cost 0.3525
+timing: static 0.387, timing 0.312, ripple 4.124, crest 0.663, vocal 0.162 dB
+  it 0 cost 0.5723
+  it 50 cost 0.5661
+  it 100 cost 0.5406
+  it 150 cost 0.5304
+  it 200 cost 0.5217
+  it 250 cost 0.5049
+static: static 0.297, timing 0.319, ripple 3.760, crest 0.407, vocal 0.166 dB
+  it 0 cost 0.3517
+  it 50 cost 0.3451
+  it 100 cost 0.3419
+  it 150 cost 0.3416
+  it 200 cost 0.3413
+  it 250 cost 0.3413
+timing: static 0.296, timing 0.310, ripple 4.002, crest 0.393, vocal 0.142 dB
+    case 0: 0.396 dB
+    case 1: 0.096 dB
+    case 2: 0.497 dB
+    case 3: 0.091 dB
+    case 4: 0.129 dB
+    case 5: 0.016 dB
+    case 6: 0.041 dB
+    case 7: 0.014 dB
+    case 8: 0.018 dB
+    case 9: 0.062 dB
+    case 10: 0.173 dB
+    case 11: 0.014 dB
+    case 12: 0.115 dB
+    case 13: 0.035 dB
+    case 14: 0.050 dB
+    case 15: 0.049 dB
+    case 16: 0.039 dB
+    case 17: 0.079 dB
+    case 18: 0.573 dB
+    case 19: 1.039 dB
+    case 20: 4.452 dB
+    case 21: 3.688 dB
+    case 22: 3.917 dB
+    case 23: 3.913 dB
+    case 24: 0.008 dB
+    case 25: 0.556 dB

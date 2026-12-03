@@ -1,0 +1,11 @@
+harm: start harmonics 5.252, response 0.183
+  it 0 cost 3.8316
+  it 50 cost 0.5141
+  it 100 cost 0.4653
+  it 150 cost 0.4608
+  it 200 cost 0.4581
+  it 250 cost 0.4576
+  it 300 cost 0.4576
+  it 350 cost 0.4576
+harm: end harmonics 0.147, response 0.144
+../../build/CompReference/opto_fit opto3_targets.bin 3a harm >  2>   125.71s user 0.13s system 100% cpu 2:04.79 total

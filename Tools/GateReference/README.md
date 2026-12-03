@@ -20,7 +20,27 @@ HISS=-95 TARGET=PG python3 prog_probe.py realvocal; HISS=-95 TARGET=VX python3 p
 HISS=-95 python3 prog_probe.py compare      # TAKES=a.wav:b.wav to use other vocal takes
 ```
 
-Results at fit time (2026-11-26): sine open/close points within 0.6 dB in all three styles; static
-curve within 0.3 dB; sidechain HPF exact; attack/release mostly within 1-2 dB. On real takes the
-median |Pro-G - Voxalist| gain is 0-0.7 dB while gating. Known gaps: Classic with Hold 100 starts
-releasing ~25 ms late; deep-Range (>40 dB) tails within 2-6 dB.
+2026-11-26 fit (windowed levels, sines): superseded by the per-sample refit below.
+
+## Per-sample refit (fit/, 2026-12-01)
+
+Pro-G is a pure gain at zero latency (Lookahead off), so `y / x` is its gain every sample. A
+stereo quadrature tone (L = sin, R = cos) or a DC probe on the other channel reads it with no gaps.
+What that showed (all in `NoiseGateModule.h`'s header comment): the detector is peak (DC = sine =
+square = pulse); the closed-state law has a per-style offset (Classic 8, Clean 4.4, Vocal 0 dB);
+Classic holds its dB gain state +8 dB above unity, attack = Attack / ln 10, release ~ Release / ln 10
++ 10 ms then a ~43 ms release-only smoother, effective Hold ~ 0.51 x Hold - 2 ms; Classic's Knee
+steepens the slope by 1 + Knee (Ratio - 1) / 150 (exact); Clean / Vocal fade into a soft floor;
+Vocal's attack slows with the level of the HF band it adds to the side chain (breaths fade in).
+
+```
+cd fit
+clang++ -O3 -shared -fPIC -o libgsim.dylib gsim.cpp          # the parametric model (mirrors the module)
+python3 collect.py Classic; python3 collect2.py Classic        # Pro-G traces per style (also Clean, Vocal):
+python3 collect_atk.py Classic; python3 collect_atk2.py Vocal   #   steps, release / hold / detector grids,
+python3 collect_mono.py Vocal; python3 collect_vox.py          #   smooth + HF onsets, real takes (.npy, ignored)
+VOX=1 VOXALL=1 VW=4 python3 fitstyle.py Vocal detTau,hyst,...   # least squares -> p_<style>.json
+python3 gen.py                                                 # writes the Voicing table into the module
+../build.sh && python3 nulltest.py Vocal                       # module vs model (<= -80 dB)
+python3 voxeval.py [--vx]                                      # real takes: |Pro-G - model| median / p90
+```

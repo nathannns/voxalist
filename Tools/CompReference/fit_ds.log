@@ -1,0 +1,55 @@
+start: static 0.330, timing 0.579, tones 0.695, vocal 0.329, split 0.757 dB
+  it 0 cost 0.7339
+  it 50 cost 0.6045
+  it 100 cost 0.5873
+  it 150 cost 0.5760
+  it 200 cost 0.5667
+  it 250 cost 0.5629
+  it 300 cost 0.5606
+  it 350 cost 0.5558
+  it 400 cost 0.5512
+  it 450 cost 0.5478
+pass: static 0.257, timing 0.341, tones 0.474, vocal 0.261, split 0.502 dB
+  it 0 cost 0.5452
+  it 50 cost 0.5435
+  it 100 cost 0.5411
+  it 150 cost 0.5398
+  it 200 cost 0.5386
+  it 250 cost 0.5371
+pass: static 0.243, timing 0.334, tones 0.455, vocal 0.254, split 0.513 dB
+    case 0: 0.124 dB
+    case 1: 0.281 dB
+    case 2: 0.260 dB
+    case 3: 0.303 dB
+    case 4: 0.154 dB
+    case 5: 0.279 dB
+    case 6: 0.000 dB
+    case 7: 0.550 dB
+    case 8: 0.517 dB
+    case 9: 0.685 dB
+    case 10: 0.012 dB
+    case 11: 0.482 dB
+    case 12: 0.542 dB
+    case 13: 0.302 dB
+    case 14: 0.000 dB
+    case 15: 1.275 dB
+    case 16: 0.359 dB
+    case 17: 0.563 dB
+    case 18: 0.312 dB
+    case 19: 0.290 dB
+    case 20: 0.017 dB
+    case 21: 0.289 dB
+    case 22: 0.024 dB
+    case 23: 0.000 dB
+    case 24: 0.312 dB
+    case 25: 0.214 dB
+    case 26: 0.664 dB
+    case 27: 0.293 dB
+    case 28: 0.287 dB
+    case 29: 0.293 dB
+    case 30: 0.471 dB
+    case 31: 0.295 dB
+    case 32: 0.206 dB
+    case 33: 0.276 dB
+    case 34: 0.274 dB
+../../build/CompReference/ds_fit ds_targets.bin > fit_ds5.txt 2> fit_ds5.log  1242.87s user 8.79s system 441% cpu 4:43.62 total

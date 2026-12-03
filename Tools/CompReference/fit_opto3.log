@@ -1,0 +1,14 @@
+sidechain: start static 1.494, hf 2.046
+  it 0 cost 2.3697
+  it 50 cost 1.2977
+  it 100 cost 1.1721
+  it 150 cost 1.1009
+  it 200 cost 1.0992
+sidechain: end static 0.721, hf 0.830
+timing: start 0.366
+  it 0 cost 0.3187
+  it 50 cost 0.3082
+  it 100 cost 0.3046
+  it 150 cost 0.3045
+  it 200 cost 0.3045
+timing: end 0.304

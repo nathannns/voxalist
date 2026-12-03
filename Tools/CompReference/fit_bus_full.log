@@ -1,0 +1,66 @@
+start: static 0.436, timing 0.393, ripple 5.143, crest 0.097, vocal 0.993 dB
+  it 0 cost 1.0836
+  it 50 cost 1.0201
+  it 100 cost 0.9823
+  it 150 cost 0.9766
+  it 200 cost 0.9728
+  it 250 cost 0.9566
+  it 300 cost 0.9494
+  it 350 cost 0.9349
+  it 400 cost 0.9310
+  it 450 cost 0.9280
+static: static 0.347, timing 0.538, ripple 5.389, crest 0.390, vocal 0.680 dB
+  it 0 cost 0.8534
+  it 50 cost 0.8236
+  it 100 cost 0.8013
+  it 150 cost 0.7845
+  it 200 cost 0.7778
+  it 250 cost 0.7712
+  it 300 cost 0.7683
+  it 350 cost 0.7655
+  it 400 cost 0.7638
+  it 450 cost 0.7628
+  it 500 cost 0.7614
+  it 550 cost 0.7608
+timing: static 0.374, timing 0.514, ripple 7.877, crest 0.161, vocal 0.558 dB
+  it 0 cost 1.0044
+  it 50 cost 0.9830
+  it 100 cost 0.9339
+  it 150 cost 0.9094
+  it 200 cost 0.8979
+  it 250 cost 0.8892
+static: static 0.340, timing 0.504, ripple 6.453, crest 0.292, vocal 0.538 dB
+  it 0 cost 0.7342
+  it 50 cost 0.7302
+  it 100 cost 0.7290
+  it 150 cost 0.7277
+  it 200 cost 0.7273
+  it 250 cost 0.7271
+timing: static 0.339, timing 0.504, ripple 6.522, crest 0.292, vocal 0.523 dB
+    case 0: 0.365 dB
+    case 1: 0.239 dB
+    case 2: 0.501 dB
+    case 3: 0.188 dB
+    case 4: 0.316 dB
+    case 5: 0.173 dB
+    case 6: 0.153 dB
+    case 7: 0.183 dB
+    case 8: 0.207 dB
+    case 9: 0.404 dB
+    case 10: 0.743 dB
+    case 11: 0.183 dB
+    case 12: 0.092 dB
+    case 13: 0.059 dB
+    case 14: 0.050 dB
+    case 15: 0.171 dB
+    case 16: 0.326 dB
+    case 17: 0.280 dB
+    case 18: 1.436 dB
+    case 19: 0.831 dB
+    case 20: 3.354 dB
+    case 21: 7.340 dB
+    case 22: 5.406 dB
+    case 23: 8.708 dB
+    case 24: 0.059 dB
+    case 25: 0.409 dB
+../../build/CompReference/bus_fit bus_targets.bin > fit_bus_full.txt 2>   786.93s user 4.46s system 435% cpu 3:01.87 total

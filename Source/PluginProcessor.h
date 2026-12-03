@@ -44,8 +44,15 @@ public:
 
     VoxalistRack::ModuleType getSlotType (int slotIndex) const noexcept;
     void setSlotModuleType (int slotIndex, VoxalistRack::ModuleType newType);
-    void swapSlots (int slotA, int slotB);
+    // Slot dst takes over what slot order[dst] held (every parameter of the slot).
+    using SlotOrder = std::array<int, VoxalistRack::numSlots>;
+    void applySlotOrder (const SlotOrder& order);
+    // Filled slots in rack order, then the empty ones; returns how many are filled.
+    int compactOrder (SlotOrder& order) const;
     void moveSlotInRack (int fromSlot, int toSlot);
+    // Closes up the rack and puts a fresh module at `position` (0 = first); false when the rack is full.
+    bool insertSlot (int position, VoxalistRack::ModuleType type);
+    void removeSlot (int slotIndex); // clear, then close the gap
     void clearSlot (int slotIndex);
     void resetSlotParameters (int slotIndex);
 

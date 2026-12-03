@@ -8,17 +8,24 @@
 
 // Vocal gate / expander with the control surface of FabFilter Pro-G (Threshold, Ratio, Range,
 // Attack, Hold, Release, Knee, Lookahead, 48 dB/oct side-chain filters, Audition) and its
-// Classic / Clean / Vocal styles, fitted black box to Pro-G renders (prog_probe.py):
-//  - Threshold reads the side chain's peak (a sine opens exactly at its peak). The detector holds
-//    a peak 5 ms, then falls with a 5 ms time constant, so steady noise reads ~10 dB over its RMS.
-//  - Hysteresis per style: it opens at Threshold and closes hysteresisDb below it.
-//  - While it's closed, the reduction is (Ratio - 1) dB per dB under Threshold, minus a 4.2 dB dead
-//    band, with the soft knee lying entirely below Threshold, and never more than Range.
-//  - Classic: dB-domain gain. Attack crosses the full Range in Attack ms, and release is a dB
-//    one-pole that starts after max(Hold, release delay).
-//  - Clean: linear-gain one-poles. Release runs up to ~3x faster after short notes.
-//  - Vocal: side chain +25 dB above ~5 kHz (breaths and consonants open it), 2-pole linear-gain
-//    smoothing (opens over ~30 ms whatever Attack is below that, releases on an S-curve).
+// Classic / Clean / Vocal styles. Fitted on Pro-G's gain read sample by sample (it is a pure gain at
+// zero latency) on steps, ramps, low tones, HF bursts and real vocal takes (Tools/GateReference):
+//  - Threshold reads the side chain's peak: DC, sines, squares and pulses of equal peak all read the
+//    same. Open / close follows a short-hold peak detector; the expander level below Threshold
+//    follows a longer-held one, so a low voice does not ripple the gain.
+//  - Closed-state law: Offset - (Ratio - 1) x dB under Threshold (soft knee below Threshold),
+//    floored at -Range; Offset is 8 dB (Classic), 4.4 dB (Clean), 0 (Vocal). Classic's Knee also
+//    steepens the slope by 1 + Knee (Ratio - 1) / 150.
+//  - Classic works in dB and holds its gain state 8 dB above unity while open (clipped at the
+//    output), so a release first falls through that headroom: a deep Range starts falling sooner,
+//    as in Pro-G. Attack = a one-pole covering 90% in Attack ms, release = Release / ln 10 + ~10 ms,
+//    then a release-only ~43 ms smoother. Effective Hold is about half the knob.
+//  - Clean and Vocal work on linear gain and ease into a deep Range: Clean adds a slow tail (a
+//    -50..-44 dB share of the gain that fades over ~0.7-1.1 s, longer for longer Release), Vocal a
+//    soft floor (the floor itself starts near -50 dB and fades to -Range over ~0.9 s). Clean also
+//    releases faster after short notes (program dependence).
+//  - Vocal: side chain +26 dB above ~5 kHz, and the attack slows in proportion to that HF band's
+//    level, so breaths, clicks and esses fade in gently while voiced onsets follow Attack.
 // Lookahead: the rack slot delays the audio by a fixed 10 ms whenever Lookahead is on (like Pro-G)
 // and hands the gate the undelayed input. The gate then delays its side chain by (10 - Lookahead) ms.
 class NoiseGateModule
@@ -47,13 +54,42 @@ public:
         std::atomic<float> thresholdDb { -40.0f }, closeDb { -47.6f }, gainDb { 0.0f };
     };
 
+    // Per-style constants fitted to Pro-G (Tools/GateReference/prog_fit.py). Times in ms; "Per"
+    // terms scale the knob.
+    struct Voicing
+    {
+        bool linearGain;                 // gain state in linear gain (Clean, Vocal) or dB (Classic)
+        float headroomDb, offsetDb;      // state above unity while open; closed-state law offset
+        float hysteresisDb;
+        float holdPer, holdOffsetMs;     // effective hold = holdPer x Hold + offset
+        float detectorHoldMs, detectorFallMs, levelHoldMs, levelFallMs; // open/close and expander-level peak readers
+        float attackBaseMs, attackPer;   // attack one-pole
+        float hfSlowMs, hfFallMs;        // Vocal: attack + hfSlowMs per unit of HF-band peak (falling over hfFallMs)
+        float releaseBaseMs, releasePer; // release one-pole
+        float shortNoteScale, chargeMs;  // release x (scale + (1 - scale) x note clock), the clock rises while open
+        float smoothMs, smoothPer;       // release-only second stage
+        float softFloorBase, softFloorPer, softFloorMs; // linear gain where the soft floor starts, and its fade
+        float tailBase, tailPer, tailMs, tailMsPer;     // slow tail: (1 - w) g + w x tail, tail falls toward g
+    };
+
+    static const Voicing& voicing (int style) noexcept
+    {
+        static const std::array<Voicing, 3> table { {
+            // Classic
+            { false, 8.0f, 8.0f, 7.79935f, 0.511114f, -1.78444f, 4.0f, 1.80712f, 10.0f, 2.00144f, 0.0f, 0.434547f, 0.0f, 10.0f, 9.7576f, 0.435555f, 1.0f, 100.0f, 42.4099f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+            // Clean
+            { true, 0.0f, 4.4f, 6.52321f, 1.2021f, 0.146794f, 2.0f, 2.31193f, 0.0f, 0.0f, 2.42061f, 0.376973f, 0.0f, 10.0f, 94.3558f, 0.134205f, 0.11768f, 149.962f, 0.693533f, 0.0771898f, 0.0f, 0.0f, 0.0f, 0.000295415f, 0.00000769f, 576.755f, 1.07492f },
+            // Vocal
+            { true, 0.0f, 0.0f, 4.12832f, 1.95061f, -8.30458f, 2.0f, 6.20567f, 0.0f, 0.0f, 2.1743f, 0.306983f, 509.869f, 12.6104f, 47.9628f, 0.151883f, 1.0f, 100.0f, 22.9862f, 0.00283454f, 0.00334487f, 0.00001815f, 887.747f, 0.0f, 0.0f, 0.0f, 0.0f },
+        } };
+        return table[(size_t) juce::jlimit (0, 2, style)];
+    }
+
     void prepare (const juce::dsp::ProcessSpec& spec)
     {
         sampleRate = spec.sampleRate;
         scDelay.setSize (2, maxDelayRing, false, false, true); // fixed: prepare runs on OS switches
         scMask = maxDelayRing - 1;
-        detectorHold = (int) std::round (0.005 * sampleRate);
-        detectorDecay = (float) std::exp (-1.0 / (0.005 * sampleRate));
         historyInterval = juce::jmax (1, (int) std::round (historyIntervalSeconds * sampleRate));
         audioDelay = 0; // the slot re-applies Lookahead after every prepare
         for (auto& c : vocalHp)
@@ -62,6 +98,7 @@ public:
             c[1].set (TptSvf::Mode::highPass, sampleRate, 5000.0, 0.7071067811865476);
         }
         filtersDirty = true;
+        styleApplied = -1;
         reset();
     }
 
@@ -72,14 +109,12 @@ public:
         for (auto& ch : hpf) for (auto& s : ch) s.reset();
         for (auto& ch : lpf) for (auto& s : ch) s.reset();
         for (auto& ch : vocalHp) for (auto& s : ch) s.reset();
-        env = 0.0f;
-        envHold = 0;
+        env = levelEnv = hfEnv = 0.0f;
+        envHold = levelHold = 0;
         open = false; // starts closed, like Pro-G: the first note opens it
         holdLeft = 0;
-        openRun = 0;
-        releaseScale = 1.0f;
-        gainDbState = -200.0f;
-        g1 = g2 = gClean = gain = tailGain = 0.0f;
+        charge = 0.0f;
+        resetGainState();
         attenuationDb = 0.0f;
         histCount = 0;
         histIn = histOut = histDetector = 0.0f;
@@ -102,72 +137,77 @@ public:
         settings.ratio = juce::jlimit (1.0f, 100.0f, s.ratio);
         settings.rangeDb = juce::jlimit (0.0f, 100.0f, s.rangeDb);
         settings.kneeDb = juce::jlimit (0.0f, 30.0f, s.kneeDb);
-
-        const auto ms = [this] (float v) { return juce::jmax (1.0e-3, (double) v * 0.001 * sampleRate); };
-        const auto onePole = [] (double samples) { return (float) std::exp (-1.0 / juce::jmax (1.0e-3, samples)); };
-        const auto rel = (double) juce::jlimit (1.0f, 5000.0f, s.releaseMs);
-        const auto atk = (double) juce::jlimit (0.0f, 1000.0f, s.attackMs);
-        hysteresisDb = settings.style == classic ? 7.0f : settings.style == clean ? 11.0f : 7.6f;
-
-        switch (settings.style)
+        const auto& v = voicing (settings.style);
+        if (settings.style != styleApplied)
         {
-            case classic:
-                attackDbStep = atk < 0.005 ? 1.0e9f : (float) ((double) settings.rangeDb / ms ((float) (0.67 * atk)));
-                releaseCoeff = onePole (ms ((float) (45.0 + 0.37 * rel)));
-                holdSamples = (int) ms (juce::jmax (juce::jlimit (0.0f, 250.0f, s.holdMs), (float) (4.0 + 0.14 * rel)));
-                break;
-            case clean:
-                attackCoeff = onePole (ms ((float) juce::jmax (0.15, atk / 3.0)));
-                attackSlew = (float) (1.0 / ms ((float) (0.75 * juce::jmin (1.0, atk))));
-                releaseCoeff = onePole (ms ((float) (75.0 + 0.2 * rel)));
-                holdSamples = (int) ms (juce::jlimit (0.0f, 250.0f, s.holdMs));
-                break;
-            default:
-                attackCoeff = onePole (ms ((float) juce::jmax (10.0, atk / 3.0)));
-                releaseCoeff = onePole (ms ((float) (35.0 + 0.09 * rel)));
-                holdSamples = (int) ms (2.0f * juce::jlimit (0.0f, 250.0f, s.holdMs)); // Pro-G's Vocal style holds ~2x Hold
-                break;
+            if (styleApplied < 0)
+                resetGainState(); // first settings after prepare: closed, in this style's domain
+            else if (v.linearGain != voicing (styleApplied).linearGain)
+                resetGainState (gainNow); // carry the current gain across a domain switch
+            styleApplied = settings.style;
         }
-        scaledReleaseCoeff = std::pow (releaseCoeff, 1.0f / releaseScale);
-        tailCoeff = onePole (ms (settings.style == clean ? 800.0f : 1400.0f));
-        tailKnee = settings.style == clean ? 0.00316f : 0.01f; // -50 / -40 dB
+
+        const auto coeff = [this] (double ms) { return ms <= 1.0e-6 ? 0.0f : (float) std::exp (-1.0 / (ms * 0.001 * sampleRate)); };
+        const auto rel = (double) juce::jlimit (0.0f, 5000.0f, s.releaseMs);
+        const auto atk = (double) juce::jlimit (0.0f, 1000.0f, s.attackMs);
+        const auto hold = (double) juce::jlimit (0.0f, 250.0f, s.holdMs);
+        detectorHold = (int) std::round (v.detectorHoldMs * 0.001 * sampleRate);
+        detectorFall = coeff (v.detectorFallMs);
+        levelHoldSamples = (int) std::round (v.levelHoldMs * 0.001 * sampleRate);
+        levelFall = coeff (v.levelFallMs);
+        holdSamples = (int) std::round (juce::jmax (0.0, v.holdPer * hold + v.holdOffsetMs) * 0.001 * sampleRate);
+        attackMs = v.attackBaseMs + v.attackPer * atk;
+        attackCoeff = coeff (attackMs);
+        hfFall = coeff (v.hfFallMs);
+        releaseMs = v.releaseBaseMs + v.releasePer * rel;
+        chargeCoeff = coeff (v.chargeMs);
+        smoothRelease = coeff (v.smoothMs + v.smoothPer * rel);
+        softStart = v.softFloorBase + v.softFloorPer * (float) rel;
+        softFall = coeff (v.softFloorMs);
+        tailWeight = v.tailBase + v.tailPer * (float) rel;
+        tailFall = coeff (v.tailMs + v.tailMsPer * rel);
+        releaseScaleApplied = -1.0f;
+
         lookaheadSamples = juce::jlimit (0, audioDelay, (int) std::round (juce::jlimit (0.0f, 10.0f, s.lookaheadMs) * 0.001 * sampleRate));
-        floorGain = juce::Decibels::decibelsToGain (-settings.rangeDb, -200.0f);
+        floorDb = -settings.rangeDb;
+        floorGain = juce::Decibels::decibelsToGain (floorDb, -200.0f);
+        slope = (settings.ratio - 1.0f) * (settings.style == classic ? 1.0f + settings.kneeDb * (settings.ratio - 1.0f) / 150.0f : 1.0f);
 
         if (filtersDirty)
         {
             // Pro-G's 48 dB/oct filters measure -12 dB at the set frequency and -1 dB an octave
             // away: four Q 0.707 sections at one frequency, not an 8th-order Butterworth.
-            static constexpr std::array<double, 4> q { 0.7071067811865476, 0.7071067811865476, 0.7071067811865476, 0.7071067811865476 };
             hpfOn = settings.scHpfHz > 20.5f;
             lpfOn = settings.scLpfHz < 19500.0f;
             for (auto& ch : hpf)
-                for (size_t k = 0; k < 4; ++k) ch[k].set (TptSvf::Mode::highPass, sampleRate, settings.scHpfHz, q[k]);
+                for (auto& f : ch) f.set (TptSvf::Mode::highPass, sampleRate, settings.scHpfHz, 0.7071067811865476);
             for (auto& ch : lpf)
-                for (size_t k = 0; k < 4; ++k) ch[k].set (TptSvf::Mode::lowPass, sampleRate, settings.scLpfHz, q[k]);
+                for (auto& f : ch) f.set (TptSvf::Mode::lowPass, sampleRate, settings.scLpfHz, 0.7071067811865476);
             filtersDirty = false;
         }
 
         history.thresholdDb.store (settings.thresholdDb, std::memory_order_relaxed);
-        history.closeDb.store (settings.thresholdDb - hysteresisDb, std::memory_order_relaxed);
+        history.closeDb.store (settings.thresholdDb - v.hysteresisDb, std::memory_order_relaxed);
     }
 
     // sidechain: the external key, or the slot's undelayed input when Lookahead is on (the audio is
     // then delayed by the slot), else nullptr to detect on the audio itself.
     void process (juce::AudioBuffer<float>& buffer, const float* const* sidechain = nullptr, int scOffset = 0)
     {
+        const auto& v = voicing (settings.style);
         const auto numChannels = juce::jmin (2, buffer.getNumChannels());
         const auto threshold = settings.thresholdDb;
-        const auto closeAt = threshold - hysteresisDb;
-        const auto ratioSlope = settings.ratio - 1.0f;
+        const auto closeAt = threshold - v.hysteresisDb;
         const auto knee = settings.kneeDb;
-        const auto range = settings.rangeDb;
+        const auto headroom = v.headroomDb;
         const auto scRead = audioDelay - lookaheadSamples;
+        const auto openTarget = v.linearGain ? juce::Decibels::decibelsToGain (headroom) : headroom;
+        const bool ownLevel = v.levelHoldMs > 0.0f || v.levelFallMs > 0.0f, hfSlow = v.hfSlowMs > 0.0f;
         float minGain = 1.0f;
 
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
-            float level = 0.0f, inPeak = 0.0f;
+            float level = 0.0f, inPeak = 0.0f, hfBand = 0.0f;
             std::array<float, 2> audition { 0.0f, 0.0f };
             for (int ch = 0; ch < numChannels; ++ch)
             {
@@ -189,23 +229,30 @@ public:
                 audition[(size_t) ch] = (float) s;
                 if (settings.style == vocal)
                 {
-                    auto& v = vocalHp[(size_t) ch];
-                    s += 20.0 * v[1].process (v[0].process (s)); // +26 dB above ~5 kHz
+                    auto& h = vocalHp[(size_t) ch];
+                    const auto band = 20.0 * h[1].process (h[0].process (s)); // +26 dB above ~5 kHz
+                    hfBand = juce::jmax (hfBand, (float) std::abs (band));
+                    s += band;
                 }
                 level = juce::jmax (level, (float) std::abs (s));
             }
             if (sidechain != nullptr && audioDelay > 0)
                 scWrite = (scWrite + 1) & scMask;
 
-            // Peak detector: instant rise, 10 ms hold, 10 ms fall.
+            // Peak detector: instant rise, short hold, fast fall.
             if (level >= env) { env = level; envHold = detectorHold; }
             else if (envHold > 0) --envHold;
-            else env *= detectorDecay;
+            else env *= detectorFall;
             const auto levelDb = juce::Decibels::gainToDecibels (env, -200.0f);
+            // The expander level below Threshold holds its peaks longer than the open / close reader.
+            if (level >= levelEnv) { levelEnv = level; levelHold = levelHoldSamples; }
+            else if (levelHold > 0) --levelHold;
+            else levelEnv *= levelFall;
+            hfEnv = hfBand >= hfEnv ? hfBand : hfEnv * hfFall;
 
             if (levelDb >= threshold)
             {
-                if (! open) openRun = 0;
+                if (! open) charge = 0.0f; // the note-length clock restarts with every opening
                 open = true;
                 holdLeft = holdSamples;
             }
@@ -213,73 +260,55 @@ public:
             {
                 if (levelDb >= closeAt) holdLeft = holdSamples;
                 else if (holdLeft > 0) --holdLeft;
-                else
-                {
-                    open = false;
-                    releaseScale = juce::jlimit (0.3f, 1.0f, (float) openRun / (float) (0.25 * sampleRate));
-                    if (settings.style == clean)
-                        scaledReleaseCoeff = std::pow (releaseCoeff, 1.0f / releaseScale);
-                }
+                else open = false;
             }
-            if (open) ++openRun;
+            if (open) charge = 1.0f + (charge - 1.0f) * chargeCoeff;
 
-            float reductionDb = 0.0f;
+            float targetDb = headroom;
             if (! open)
             {
-                const auto under = threshold - levelDb;
-                const auto curve = under <= knee ? ratioSlope * under * under / (2.0f * juce::jmax (1.0e-3f, knee))
-                                                 : ratioSlope * (under - 0.5f * knee);
-                reductionDb = juce::jlimit (0.0f, range, curve - 4.2f);
+                const auto under = threshold - (ownLevel ? juce::Decibels::gainToDecibels (levelEnv, -200.0f) : levelDb);
+                const auto curve = under <= knee ? slope * under * under / (2.0f * juce::jmax (1.0e-3f, knee))
+                                                 : slope * (under - 0.5f * knee);
+                targetDb = juce::jlimit (floorDb, headroom, v.offsetDb - curve);
             }
-            const auto targetDb = -reductionDb;
+            // Vocal: HF in the side chain slows the attack (breaths and clicks fade in gently).
+            const auto attack = hfSlow ? (float) std::exp (-1.0 / ((attackMs + v.hfSlowMs * hfEnv) * 0.001 * sampleRate)) : attackCoeff;
 
-            switch (settings.style)
+            float gain;
+            if (v.linearGain)
             {
-                case classic:
-                    gainDbState = juce::jmax (-range, gainDbState);
-                    gainDbState = targetDb > gainDbState ? juce::jmin (targetDb, gainDbState + attackDbStep)
-                                                         : targetDb + (gainDbState - targetDb) * releaseCoeff;
-                    gain = juce::Decibels::decibelsToGain (gainDbState, -200.0f);
-                    break;
-                case clean:
+                const auto t = juce::Decibels::decibelsToGain (targetDb, -200.0f);
+                const auto up = open ? openTarget : t;
+                state = juce::jmax (floorGain, state);
+                state = up > state ? up + (state - up) * attack : t + (state - t) * release (v);
+                const auto m = juce::jmin (1.0f, state);
+                smooth = m > smooth ? m : m + (smooth - m) * smoothRelease;
+                gain = juce::jmax (floorGain, smooth);
+                if (softStart > 0.0f && floorGain < 1.0f)
                 {
-                    const auto t = juce::Decibels::decibelsToGain (targetDb, -200.0f);
-                    if (t > gClean)
-                        gClean = juce::jmin (t + (gClean - t) * attackCoeff, gClean + attackSlew);
-                    else
-                        gClean = t + (gClean - t) * scaledReleaseCoeff;
-                    gClean = juce::jmax (gClean, floorGain);
-                    gain = gClean;
-                    break;
+                    // Soft floor: starts softStart below unity when the gate closes and fades toward -Range.
+                    soft = open ? softStart : soft * softFall;
+                    const auto f = juce::jmax (floorGain, soft);
+                    gain = f + (1.0f - f) * (gain - floorGain) / (1.0f - floorGain);
                 }
-                default:
+                else if (tailWeight > 0.0f)
                 {
-                    const auto t = juce::Decibels::decibelsToGain (targetDb, -200.0f);
-                    const auto c = t > g2 ? attackCoeff : releaseCoeff;
-                    g1 = t + (g1 - t) * c;
-                    g2 = g1 + (g2 - g1) * c;
-                    gain = g2;
-                    break;
+                    // Slow tail: a small share of the gain fades over ~1 s, so a deep Range eases in.
+                    tail = gain >= tail ? gain : gain + (tail - gain) * tailFall;
+                    gain = (1.0f - tailWeight) * gain + tailWeight * tail;
                 }
             }
-            gain = juce::jlimit (floorGain, 1.0f, gain);
-            g1 = juce::jmax (g1, floorGain);
-            g2 = juce::jmax (g2, floorGain);
-
-            // Clean / Vocal: below -50 / -40 dB Pro-G keeps fading only slowly (dB one-pole, 0.8 / 1.4 s),
-            // so a deep Range never drops the room tone off a cliff.
-            if (settings.style != classic)
+            else
             {
-                if (gain >= tailKnee || gain >= tailGain)
-                    tailGain = gain;
-                else
-                {
-                    const auto fastDb = juce::Decibels::gainToDecibels (gain, -200.0f);
-                    const auto tailDb = juce::Decibels::gainToDecibels (tailGain, -200.0f);
-                    tailGain = juce::Decibels::decibelsToGain (fastDb + (tailDb - fastDb) * tailCoeff, -200.0f);
-                }
-                gain = tailGain;
+                const auto up = open ? openTarget : targetDb;
+                state = juce::jmax (floorDb, state);
+                state = up > state ? up + (state - up) * attack : targetDb + (state - targetDb) * release (v);
+                const auto m = juce::jmin (0.0f, state);
+                smooth = m > smooth ? m : m + (smooth - m) * smoothRelease;
+                gain = juce::Decibels::decibelsToGain (juce::jmax (floorDb, smooth), -200.0f);
             }
+            gainNow = gain;
             minGain = juce::jmin (minGain, gain);
 
             float outPeak = 0.0f;
@@ -314,8 +343,30 @@ public:
     const History& getHistory() const noexcept { return history; }
 
 private:
+    // Release coefficient, slower after longer notes (Clean); recomputed only when the note clock moved.
+    float release (const Voicing& v) noexcept
+    {
+        const auto scale = v.shortNoteScale + (1.0f - v.shortNoteScale) * charge;
+        if (scale != releaseScaleApplied)
+        {
+            releaseScaleApplied = scale;
+            releaseCoeff = (float) std::exp (-1.0 / (juce::jmax (1.0e-3, releaseMs * scale) * 0.001 * sampleRate));
+        }
+        return releaseCoeff;
+    }
+
+    // Gain state at `gain` (closed = the floor), in the current style's domain.
+    void resetGainState (float gain = 0.0f) noexcept
+    {
+        const bool lin = voicing (settings.style).linearGain;
+        state = smooth = lin ? gain : juce::Decibels::gainToDecibels (gain, -200.0f);
+        gainNow = tail = gain;
+        soft = 0.0f;
+    }
+
     Settings settings;
     double sampleRate = 48000.0;
+    int styleApplied = -1;
 
     juce::AudioBuffer<float> scDelay;
     int scMask = 0, scWrite = 0, audioDelay = 0, lookaheadSamples = 0;
@@ -324,18 +375,16 @@ private:
     std::array<std::array<TptSvf, 2>, 2> vocalHp;
     bool hpfOn = true, lpfOn = false, filtersDirty = true;
 
-    int detectorHold = 480;
-    float detectorDecay = 0.998f, env = 0.0f;
-    int envHold = 0;
+    int detectorHold = 96, envHold = 0, levelHoldSamples = 0, levelHold = 0;
+    float detectorFall = 0.99f, env = 0.0f, levelFall = 0.0f, levelEnv = 0.0f, hfFall = 0.0f, hfEnv = 0.0f;
 
-    float hysteresisDb = 7.6f, floorGain = 0.01f;
-    float attackDbStep = 1.0f, attackCoeff = 0.99f, attackSlew = 1.0f, releaseCoeff = 0.999f, releaseScale = 1.0f, scaledReleaseCoeff = 0.999f;
-    int holdSamples = 1200, holdLeft = 0, openRun = 0;
+    float floorDb = -40.0f, floorGain = 0.01f, slope = 4.0f;
+    int holdSamples = 1200, holdLeft = 0;
     bool open = false;
-    float gainDbState = -200.0f, g1 = 0.0f, g2 = 0.0f, gain = 0.0f, attenuationDb = 0.0f;
-
-    float tailKnee = 0.01f;
-    float tailGain = 0.0f, tailCoeff = 0.9999f, gClean = 0.0f;
+    float attackCoeff = 0.99f, releaseCoeff = 0.999f, chargeCoeff = 0.999f, smoothRelease = 0.999f, softFall = 0.9999f;
+    double releaseMs = 100.0, attackMs = 1.0;
+    float releaseScaleApplied = -1.0f, charge = 0.0f, softStart = 0.0f, soft = 0.0f, tailWeight = 0.0f, tailFall = 0.0f, tail = 0.0f;
+    float state = 0.0f, smooth = 0.0f, gainNow = 0.0f, attenuationDb = 0.0f;
 
     History history;
     int historyInterval = 240, histCount = 0;

@@ -1,6 +1,7 @@
 # Build output (JUCE FetchContent + CMake build artifacts)
 build/
 build-*/
+dist/
 
 # macOS
 .DS_Store
@@ -10,3 +11,10 @@ build-*/
 .idea/
 *.xcodeproj/
 *.xcworkspace/
+
+# Fit targets (regenerate: Tools/CompReference/comp_probe.py *export); some hold vocal audio
+Tools/CompReference/*.bin
+__pycache__/
+Tools/GateReference/fit/*.npy
+Tools/GateReference/fit/*.dylib
+Tools/GateReference/fit/__pycache__/

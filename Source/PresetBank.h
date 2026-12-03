@@ -15,9 +15,9 @@ namespace VoxalistPresets
     // so new ones are only ever appended.
     inline constexpr std::array<const char*, 6> categories { "Lead", "Rap & Rock", "Spoken", "Backing", "Effect", "Utility" };
 
-    inline const std::array<PresetInfo, 17>& list()
+    inline const std::array<PresetInfo, 19>& list()
     {
-        static const std::array<PresetInfo, 17> presets {{
+        static const std::array<PresetInfo, 19> presets {{
             { "Lead Warmth", "Lead" },
             { "Pop Silk", "Lead" },
             { "Rock Bite", "Rap & Rock" },
@@ -34,7 +34,9 @@ namespace VoxalistPresets
             { "Backing Tuck", "Backing" },
             { "Airy Doubles", "Backing" },
             { "Telephone", "Effect" },
-            { "Gate & Clean Up", "Utility" }
+            { "Gate & Clean Up", "Utility" },
+            { "Intimate Rider", "Lead" },
+            { "Upfront Vox", "Lead" }
         }};
         return presets;
     }
@@ -74,7 +76,7 @@ namespace VoxalistPresets
             if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p); rp != nullptr && rp->isDiscrete())
             {
                 const auto target = rp->convertTo0to1 (apvts.getRawParameterValue (rp->getParameterID())->load());
-                if (rp->getValue() != target)
+                if (! juce::exactlyEqual (rp->getValue(), target))
                 {
                     rp->setValueNotifyingHost (target);
                 }
@@ -111,66 +113,67 @@ namespace VoxalistPresets
 
         switch (juce::jlimit (0, (int) list().size() - 1, index))
         {
-            case 0: // Lead Warmth: Curve EQ -> Silk DS -> Black FET (1176LN) -> 2A Opto -> Air Tone -> Glow Sat
+            case 0: // Lead Warmth: EQ -> De-Esser -> FET 76 (1176LN) -> Opto 2A -> Tone -> Saturation
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
-                set (0, "veqHpf", 82.0f); set (0, "veqB2F", 310.0f); set (0, "veqB2G", -2.4f); set (0, "veqB2Q", 2.2f);
+                set (0, "veqHpf", 82.0f); set (0, "veqB2F", 310.0f); set (0, "veqB2G", -2.4f); set (0, "veqB2Q", 3.11f);
                 set (0, "veqB4F", 3200.0f); set (0, "veqB4G", 1.8f); set (0, "veqB5F", 11000.0f); set (0, "veqB5G", 2.2f);
                 resetSlotToDefaults (apvts, 1, MT::deEsser);
-                set (1, "dsFreq", 6800.0f); set (1, "dsSens", 52.0f); set (1, "dsRange", 7.0f);
+                set (1, "dsThresh", -54.0f); set (1, "dsRange", 7.5f); set (1, "dsHp", 6800.0f);
                 resetSlotToDefaults (apvts, 2, MT::blackFet);
-                set (2, "fetIn", 2.0f); set (2, "fetOut", 1.5f); set (2, "fetAtk", 4.5f); set (2, "fetRel", 6.0f);
+                set (2, "fetIn", 6.2f); set (2, "fetOut", 1.5f); set (2, "fetAtk", 4.5f); set (2, "fetRel", 6.0f);
                 resetSlotToDefaults (apvts, 3, MT::opto2A);
-                set (3, "optoPeak", 34.0f); set (3, "optoGain", 36.0f); set (3, "optoEmph", 40.0f);
+                set (3, "optoPeak", 48.6f); set (3, "optoGain", 33.8f);
                 resetSlotToDefaults (apvts, 4, MT::toneShaper);
                 set (4, "tsWeight", 1.5f); set (4, "tsBody", -1.0f); set (4, "tsPresence", 1.5f); set (4, "tsAir", 3.5f);
                 resetSlotToDefaults (apvts, 5, MT::saturation);
-                set (5, "satType", 0.0f); set (5, "satDrive", 55.0f); set (5, "satMix", 55.0f); set (5, "satOut", 5.9f);
+                set (5, "satType", 0.0f); set (5, "satDrive", 55.0f); set (5, "satMix", 55.0f); set (5, "satOut", 6.1f);
                 break;
 
-            case 1: // Pop Silk: Curve EQ -> Dual Silk DS -> Plat Comp -> Red VCA -> Air Tone
+            case 1: // Pop Silk: EQ -> Dual De-Esser -> Comp -> Bus Comp -> Tone
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
-                set (0, "veqHpf", 95.0f); set (0, "veqB2F", 280.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 2.5f);
+                set (0, "veqHpf", 95.0f); set (0, "veqB2F", 280.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 3.54f);
                 resetSlotToDefaults (apvts, 1, MT::deEsser);
-                set (1, "dsFreq", 5200.0f); set (1, "dsSens", 48.0f); set (1, "dsRange", 5.5f); set (1, "dsBell", 1.0f);
+                set (1, "dsThresh", -58.0f); set (1, "dsRange", 5.5f); set (1, "dsHp", 5200.0f); set (1, "dsBand", 1.0f);
                 resetSlotToDefaults (apvts, 2, MT::deEsser);
-                set (2, "dsFreq", 8600.0f); set (2, "dsSens", 55.0f); set (2, "dsRange", 6.5f);
+                set (2, "dsThresh", -54.0f); set (2, "dsRange", 9.5f); set (2, "dsHp", 8600.0f);
                 resetSlotToDefaults (apvts, 3, MT::platComp);
                 set (3, "platThresh", -18.0f); set (3, "platRatio", 4.0f); set (3, "platAtk", 1.5f); set (3, "platMakeup", 2.0f);
-                resetSlotToDefaults (apvts, 4, MT::redVca);
-                set (4, "redThresh", -22.0f); set (4, "redRatio", 2.5f); set (4, "redMakeup", 2.5f);
+                resetSlotToDefaults (apvts, 4, MT::busVca);
+                set (4, "busThresh", -12.6f); set (4, "busRatio", 0.0f); set (4, "busAtk", 3.0f); set (4, "busRel", 4.0f); set (4, "busMakeup", 2.5f);
                 resetSlotToDefaults (apvts, 5, MT::toneShaper);
-                set (5, "tsWeight", 1.0f); set (5, "tsPresence", 2.0f); set (5, "tsAir", 5.5f); set (5, "tsOut", 3.5f);
+                set (5, "tsWeight", 1.0f); set (5, "tsPresence", 2.0f); set (5, "tsAir", 5.5f); set (5, "tsOut", 1.2f);
                 break;
 
-            case 2: // Rock Bite: Curve EQ -> Silver FET (All-Buttons) -> 3A Opto -> Glow Sat (Iron) -> 10-Band
+            case 2: // Rock Bite: EQ -> FET 76 (All-Buttons) -> Opto 2A -> Saturation (Iron) -> De-Esser -> Dynamic EQ
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
                 set (0, "veqHpf", 105.0f); set (0, "veqB2F", 360.0f); set (0, "veqB2G", -2.8f);
-                resetSlotToDefaults (apvts, 1, MT::silverFet);
-                set (1, "fetIn", 4.0f); set (1, "fetOut", 1.5f); set (1, "fetRatio", 3.0f);
-                resetSlotToDefaults (apvts, 2, MT::opto3A);
-                set (2, "optoPeak", 38.0f); set (2, "optoGain", 37.0f);
+                set (0, "veqB4F", 2800.0f); set (0, "veqB4G", 2.5f); set (0, "veqLpf", 16000.0f);
+                resetSlotToDefaults (apvts, 1, MT::blackFet);
+                set (1, "fetIn", 8.2f); set (1, "fetOut", 1.5f); set (1, "fetRatio", 4.0f);
+                resetSlotToDefaults (apvts, 2, MT::opto2A);
+                set (2, "optoPeak", 49.5f); set (2, "optoGain", 34.3f);
                 resetSlotToDefaults (apvts, 3, MT::saturation);
-                set (3, "satType", 1.0f); set (3, "satDrive", 70.0f); set (3, "satTone", 18.0f); set (3, "satMix", 70.0f);
+                set (3, "satType", 1.0f); set (3, "satDrive", 70.0f); set (3, "satTone", 18.0f); set (3, "satMix", 70.0f); set (3, "satOut", 7.9f);
                 resetSlotToDefaults (apvts, 4, MT::deEsser);
-                set (4, "dsFreq", 6400.0f); set (4, "dsSens", 58.0f); set (4, "dsRange", 8.0f);
-                resetSlotToDefaults (apvts, 5, MT::graphicEq);
-                set (5, "geqHpf", 95.0f); set (5, "geqB6", 2.5f); set (5, "geqLpf", 16000.0f); set (5, "geqOut", 5.2f);
+                set (4, "dsThresh", -51.0f); set (4, "dsRange", 8.0f); set (4, "dsHp", 6400.0f);
+                resetSlotToDefaults (apvts, 5, MT::dynamicEq);
+                set (5, "deqB2F", 3200.0f); set (5, "deqB2R", -5.0f);
                 break;
 
-            case 3: // Velvet Air: Glow Sat (Tube) -> Dual 2A Opto -> Silk DS -> Bus VCA -> Air Tone
+            case 3: // Velvet Air: Saturation (Tube) -> Dual Opto 2A -> De-Esser -> Bus Comp -> Tone
                 resetSlotToDefaults (apvts, 0, MT::saturation);
                 set (0, "satType", 0.0f); set (0, "satDrive", 60.0f); set (0, "satMix", 65.0f);
                 resetSlotToDefaults (apvts, 1, MT::opto2A);
-                set (1, "optoPeak", 28.0f); set (1, "optoGain", 35.0f); set (1, "optoEmph", 25.0f);
+                set (1, "optoPeak", 47.2f); set (1, "optoGain", 33.4f);
                 resetSlotToDefaults (apvts, 2, MT::busVca);
-                set (2, "busThresh", -20.0f); set (2, "busAtk", 4.0f); set (2, "busRel", 4.0f); set (2, "busRatio", 0.0f); set (2, "busMakeup", 2.0f);
+                set (2, "busThresh", -9.2f); set (2, "busAtk", 4.0f); set (2, "busRel", 4.0f); set (2, "busRatio", 0.0f); set (2, "busMakeup", 2.0f);
                 resetSlotToDefaults (apvts, 3, MT::deEsser);
-                set (3, "dsFreq", 7200.0f); set (3, "dsSens", 45.0f); set (3, "dsRange", 5.0f); set (3, "dsBell", 1.0f);
+                set (3, "dsThresh", -50.0f); set (3, "dsRange", 5.0f); set (3, "dsHp", 7200.0f); set (3, "dsBand", 1.0f);
                 resetSlotToDefaults (apvts, 4, MT::toneShaper);
-                set (4, "tsWeight", 2.0f); set (4, "tsAir", 4.5f); set (4, "tsOut", 0.9f);
+                set (4, "tsWeight", 2.0f); set (4, "tsAir", 4.5f); set (4, "tsOut", 0.8f);
                 break;
 
-            case 4: // Tight Pocket: Noise Gate -> Curve EQ -> 160 VCA -> Bus VCA -> Silk DS -> Glow Sat
+            case 4: // Tight Pocket: Gate -> EQ -> VCA 160 -> Bus Comp -> De-Esser -> Saturation
                 resetSlotToDefaults (apvts, 0, MT::noiseGate);
                 set (0, "gateStyle", 1.0f); set (0, "gateThresh", -42.0f); set (0, "gateRatio", 5.0f); set (0, "gateRange", 30.0f); set (0, "gateHold", 25.0f); set (0, "gateRelease", 250.0f);
                 resetSlotToDefaults (apvts, 1, MT::visualEq);
@@ -178,146 +181,178 @@ namespace VoxalistPresets
                 resetSlotToDefaults (apvts, 2, MT::classic160);
                 set (2, "c160Thresh", -19.0f); set (2, "c160Ratio", 6.0f); set (2, "c160Out", 2.5f); set (2, "c160OverEasy", 0.0f);
                 resetSlotToDefaults (apvts, 3, MT::busVca);
-                set (3, "busThresh", -22.0f); set (3, "busAtk", 3.0f); set (3, "busRel", 4.0f); set (3, "busRatio", 1.0f); set (3, "busMakeup", 2.0f);
+                set (3, "busThresh", -21.4f); set (3, "busAtk", 3.0f); set (3, "busRel", 4.0f); set (3, "busRatio", 1.0f); set (3, "busMakeup", 3.1f);
                 resetSlotToDefaults (apvts, 4, MT::deEsser);
-                set (4, "dsFreq", 5800.0f); set (4, "dsSens", 58.0f); set (4, "dsRange", 7.5f); set (4, "dsBell", 1.0f);
+                set (4, "dsThresh", -32.5f); set (4, "dsRange", 7.5f); set (4, "dsHp", 5800.0f); set (4, "dsBand", 1.0f);
                 resetSlotToDefaults (apvts, 5, MT::saturation);
-                set (5, "satType", 1.0f); set (5, "satDrive", 55.0f); set (5, "satMix", 60.0f); set (5, "satOut", 2.9f);
+                set (5, "satType", 1.0f); set (5, "satDrive", 55.0f); set (5, "satMix", 60.0f); set (5, "satOut", 3.3f);
                 break;
 
             case 5: // Clean
                 break;
 
-            case 6: // R&B Smooth: Curve EQ -> Silk DS (bell) -> 2A Opto -> Air Tone -> Glow Sat (Tube)
+            case 6: // R&B Smooth: EQ -> De-Esser (bell) -> Opto 2A -> Tone -> Saturation (Tube)
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
-                set (0, "veqHpf", 80.0f); set (0, "veqB2F", 300.0f); set (0, "veqB2G", -2.0f); set (0, "veqB2Q", 1.6f);
-                set (0, "veqB4F", 3800.0f); set (0, "veqB4G", 1.2f); set (0, "veqB4Q", 0.9f);
+                set (0, "veqHpf", 80.0f); set (0, "veqB2F", 300.0f); set (0, "veqB2G", -2.0f); set (0, "veqB2Q", 2.26f);
+                set (0, "veqB4F", 3800.0f); set (0, "veqB4G", 1.2f); set (0, "veqB4Q", 1.27f);
                 resetSlotToDefaults (apvts, 1, MT::deEsser);
-                set (1, "dsFreq", 6500.0f); set (1, "dsSens", 45.0f); set (1, "dsRange", 5.0f); set (1, "dsBell", 1.0f);
+                set (1, "dsThresh", -38.5f); set (1, "dsRange", 5.0f); set (1, "dsHp", 6500.0f); set (1, "dsBand", 1.0f);
                 resetSlotToDefaults (apvts, 2, MT::opto2A);
-                set (2, "optoPeak", 40.0f); set (2, "optoGain", 38.0f); set (2, "optoEmph", 30.0f);
+                set (2, "optoPeak", 49.9f); set (2, "optoGain", 34.7f);
                 resetSlotToDefaults (apvts, 3, MT::toneShaper);
                 set (3, "tsWeight", 1.0f); set (3, "tsAir", 4.0f);
                 resetSlotToDefaults (apvts, 4, MT::saturation);
-                set (4, "satType", 0.0f); set (4, "satDrive", 40.0f); set (4, "satMix", 40.0f); set (4, "satOut", 3.0f);
+                set (4, "satType", 0.0f); set (4, "satDrive", 40.0f); set (4, "satMix", 40.0f); set (4, "satOut", 3.7f);
                 break;
 
-            case 7: // Bright Pop Lead: Curve EQ -> Silk DS -> Black FET -> Bus VCA -> Air Tone
+            case 7: // Bright Pop Lead: EQ -> De-Esser -> FET 76 -> Bus Comp -> Tone -> Dynamic EQ
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
-                set (0, "veqHpf", 100.0f); set (0, "veqB2F", 250.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 2.0f);
+                set (0, "veqHpf", 100.0f); set (0, "veqB2F", 250.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 2.83f);
                 set (0, "veqB4F", 3000.0f); set (0, "veqB4G", 2.0f); set (0, "veqB5F", 10000.0f); set (0, "veqB5G", 3.0f);
                 resetSlotToDefaults (apvts, 1, MT::deEsser);
-                set (1, "dsFreq", 7000.0f); set (1, "dsSens", 55.0f); set (1, "dsRange", 7.0f);
+                set (1, "dsThresh", -56.5f); set (1, "dsRange", 7.0f); set (1, "dsHp", 7000.0f);
                 resetSlotToDefaults (apvts, 2, MT::blackFet);
-                set (2, "fetIn", 4.0f); set (2, "fetOut", 0.0f); set (2, "fetAtk", 6.0f); set (2, "fetRel", 6.0f);
+                set (2, "fetIn", 8.2f); set (2, "fetOut", 0.0f); set (2, "fetAtk", 6.0f); set (2, "fetRel", 6.0f);
                 resetSlotToDefaults (apvts, 3, MT::busVca);
-                set (3, "busThresh", -20.0f); set (3, "busRatio", 0.0f); set (3, "busAtk", 3.0f); set (3, "busRel", 4.0f); set (3, "busMakeup", 2.0f);
+                set (3, "busThresh", -8.4f); set (3, "busRatio", 0.0f); set (3, "busAtk", 3.0f); set (3, "busRel", 4.0f); set (3, "busMakeup", 2.0f);
                 resetSlotToDefaults (apvts, 4, MT::toneShaper);
-                set (4, "tsPresence", 1.5f); set (4, "tsAir", 5.0f); set (4, "tsOut", 5.5f);
+                set (4, "tsPresence", 1.5f); set (4, "tsAir", 5.0f); set (4, "tsOut", 6.4f);
+                resetSlotToDefaults (apvts, 5, MT::dynamicEq); // tames 3 kHz on belted notes
                 break;
 
-            case 8: // Rap Upfront: Curve EQ -> Black FET (8:1) -> Silk DS -> Glow Sat (Iron)
+            case 8: // Rap Upfront: EQ -> FET 76 (8:1) -> De-Esser -> Saturation (Iron)
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
-                set (0, "veqHpf", 90.0f); set (0, "veqB2F", 350.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 1.8f);
-                set (0, "veqB4F", 2500.0f); set (0, "veqB4G", 2.5f); set (0, "veqB4Q", 1.2f);
+                set (0, "veqHpf", 90.0f); set (0, "veqB2F", 350.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 2.55f);
+                set (0, "veqB4F", 2500.0f); set (0, "veqB4G", 2.5f); set (0, "veqB4Q", 1.70f);
                 resetSlotToDefaults (apvts, 1, MT::blackFet);
-                set (1, "fetIn", 6.0f); set (1, "fetOut", -1.0f); set (1, "fetRatio", 1.0f); set (1, "fetAtk", 6.0f); set (1, "fetRel", 5.5f);
+                set (1, "fetIn", 10.2f); set (1, "fetOut", -1.0f); set (1, "fetRatio", 1.0f); set (1, "fetAtk", 6.0f); set (1, "fetRel", 5.5f);
                 resetSlotToDefaults (apvts, 2, MT::deEsser);
-                set (2, "dsFreq", 6000.0f); set (2, "dsSens", 60.0f); set (2, "dsRange", 8.0f);
+                set (2, "dsThresh", -54.0f); set (2, "dsRange", 9.5f); set (2, "dsHp", 6000.0f);
                 resetSlotToDefaults (apvts, 3, MT::saturation);
-                set (3, "satType", 1.0f); set (3, "satDrive", 45.0f); set (3, "satMix", 50.0f); set (3, "satOut", 8.5f);
+                set (3, "satType", 1.0f); set (3, "satDrive", 45.0f); set (3, "satMix", 50.0f); set (3, "satOut", 8.4f);
                 break;
 
-            case 9: // Aggressive Shout: Curve EQ -> Silver FET (All-Buttons) -> Glow Sat (Iron) -> Silk DS
+            case 9: // Aggressive Shout: EQ -> FET 76 (All-Buttons) -> Saturation (Iron) -> De-Esser
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
-                set (0, "veqHpf", 140.0f); set (0, "veqB3F", 1600.0f); set (0, "veqB3G", 3.0f); set (0, "veqB3Q", 1.0f);
-                resetSlotToDefaults (apvts, 1, MT::silverFet);
-                set (1, "fetIn", 6.0f); set (1, "fetOut", 0.0f); set (1, "fetRatio", 4.0f);
+                set (0, "veqHpf", 140.0f); set (0, "veqB3F", 1600.0f); set (0, "veqB3G", 3.0f); set (0, "veqB3Q", 1.41f);
+                resetSlotToDefaults (apvts, 1, MT::blackFet);
+                set (1, "fetIn", 10.2f); set (1, "fetOut", 0.0f); set (1, "fetRatio", 4.0f);
                 resetSlotToDefaults (apvts, 2, MT::saturation);
-                set (2, "satType", 1.0f); set (2, "satDrive", 75.0f); set (2, "satTone", 10.0f); set (2, "satMix", 70.0f); set (2, "satOut", 11.5f);
+                set (2, "satType", 1.0f); set (2, "satDrive", 75.0f); set (2, "satTone", 10.0f); set (2, "satMix", 70.0f); set (2, "satOut", 10.0f);
                 resetSlotToDefaults (apvts, 3, MT::deEsser);
-                set (3, "dsFreq", 6200.0f); set (3, "dsSens", 60.0f); set (3, "dsRange", 9.0f);
+                set (3, "dsThresh", -50.0f); set (3, "dsRange", 9.0f); set (3, "dsHp", 6200.0f);
                 break;
 
-            case 10: // Podcast Voice: Noise Gate -> Curve EQ -> Silk DS -> 2A Opto -> Bus VCA (safety) -> Air Tone
+            case 10: // Podcast Voice: Gate -> EQ -> De-Esser -> Opto 2A -> Bus Comp (safety) -> Tone
                 resetSlotToDefaults (apvts, 0, MT::noiseGate);
                 set (0, "gateStyle", 1.0f); set (0, "gateThresh", -50.0f); set (0, "gateRatio", 3.0f); set (0, "gateRange", 15.0f);
                 set (0, "gateHold", 50.0f); set (0, "gateRelease", 200.0f);
                 resetSlotToDefaults (apvts, 1, MT::visualEq);
-                set (1, "veqHpf", 75.0f); set (1, "veqB2F", 250.0f); set (1, "veqB2G", -2.5f); set (1, "veqB2Q", 1.5f);
+                set (1, "veqHpf", 75.0f); set (1, "veqB2F", 250.0f); set (1, "veqB2G", -2.5f); set (1, "veqB2Q", 2.12f);
                 set (1, "veqB4F", 4000.0f); set (1, "veqB4G", 2.0f);
                 resetSlotToDefaults (apvts, 2, MT::deEsser);
-                set (2, "dsFreq", 6500.0f); set (2, "dsSens", 50.0f); set (2, "dsRange", 6.0f);
+                set (2, "dsThresh", -54.0f); set (2, "dsRange", 7.5f); set (2, "dsHp", 6500.0f);
                 resetSlotToDefaults (apvts, 3, MT::opto2A);
-                set (3, "optoPeak", 45.0f); set (3, "optoGain", 40.0f);
+                set (3, "optoPeak", 53.3f); set (3, "optoGain", 35.6f);
                 resetSlotToDefaults (apvts, 4, MT::busVca);
-                set (4, "busThresh", -12.0f); set (4, "busRatio", 1.0f); set (4, "busAtk", 2.0f); set (4, "busRel", 1.0f); set (4, "busMakeup", 0.0f);
+                set (4, "busThresh", -7.2f); set (4, "busRatio", 1.0f); set (4, "busAtk", 2.0f); set (4, "busRel", 1.0f); set (4, "busMakeup", 0.0f);
                 resetSlotToDefaults (apvts, 5, MT::toneShaper);
-                set (5, "tsAir", 2.0f); set (5, "tsOut", 4.0f);
+                set (5, "tsAir", 2.0f); set (5, "tsOut", 4.4f);
                 break;
 
-            case 11: // Radio Voice: Curve EQ -> Black FET (8:1) -> 160 VCA -> Silk DS -> Air Tone
+            case 11: // Radio Voice: EQ -> FET 76 (8:1) -> VCA 160 -> De-Esser -> Tone
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
                 set (0, "veqHpf", 90.0f); set (0, "veqB1F", 120.0f); set (0, "veqB1G", 3.0f);
                 set (0, "veqB2F", 400.0f); set (0, "veqB2G", -2.0f); set (0, "veqB4F", 3200.0f); set (0, "veqB4G", 3.0f);
                 resetSlotToDefaults (apvts, 1, MT::blackFet);
-                set (1, "fetIn", 8.0f); set (1, "fetOut", -2.0f); set (1, "fetRatio", 1.0f); set (1, "fetAtk", 6.5f); set (1, "fetRel", 6.0f);
+                set (1, "fetIn", 12.2f); set (1, "fetOut", -2.0f); set (1, "fetRatio", 1.0f); set (1, "fetAtk", 6.5f); set (1, "fetRel", 6.0f);
                 resetSlotToDefaults (apvts, 2, MT::classic160);
                 set (2, "c160Thresh", -24.0f); set (2, "c160Ratio", 4.0f); set (2, "c160Out", 2.0f);
                 resetSlotToDefaults (apvts, 3, MT::deEsser);
-                set (3, "dsFreq", 6800.0f); set (3, "dsSens", 55.0f); set (3, "dsRange", 8.0f);
+                set (3, "dsThresh", -53.5f); set (3, "dsRange", 8.0f); set (3, "dsHp", 6800.0f);
                 resetSlotToDefaults (apvts, 4, MT::toneShaper);
-                set (4, "tsPresence", 2.0f); set (4, "tsAir", 3.0f); set (4, "tsOut", 8.0f);
+                set (4, "tsPresence", 2.0f); set (4, "tsAir", 3.0f); set (4, "tsOut", 7.5f);
                 break;
 
-            case 12: // Voiceover Clean: Curve EQ -> Silk DS (bell) -> 2A Opto -> Air Tone
+            case 12: // Voiceover Clean: EQ -> De-Esser (bell) -> Opto 2A -> Tone
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
                 set (0, "veqHpf", 70.0f); set (0, "veqB2F", 300.0f); set (0, "veqB2G", -1.5f);
                 resetSlotToDefaults (apvts, 1, MT::deEsser);
-                set (1, "dsFreq", 7000.0f); set (1, "dsSens", 45.0f); set (1, "dsRange", 5.0f); set (1, "dsBell", 1.0f);
+                set (1, "dsThresh", -44.5f); set (1, "dsRange", 5.0f); set (1, "dsHp", 7000.0f); set (1, "dsBand", 1.0f);
                 resetSlotToDefaults (apvts, 2, MT::opto2A);
-                set (2, "optoPeak", 35.0f); set (2, "optoGain", 36.0f);
+                set (2, "optoPeak", 48.8f); set (2, "optoGain", 33.8f);
                 resetSlotToDefaults (apvts, 3, MT::toneShaper);
-                set (3, "tsAir", 2.5f); set (3, "tsOut", 2.8f);
+                set (3, "tsAir", 2.5f); set (3, "tsOut", 3.3f);
                 break;
 
-            case 13: // Backing Tuck: Curve EQ (thin, dipped presence) -> Bus VCA -> Silk DS
+            case 13: // Backing Tuck: EQ (thin, dipped presence) -> Bus Comp -> De-Esser
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
-                set (0, "veqHpf", 160.0f); set (0, "veqB2F", 400.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 1.2f);
-                set (0, "veqB4F", 3000.0f); set (0, "veqB4G", -2.0f); set (0, "veqB4Q", 1.0f); set (0, "veqLpf", 12000.0f);
+                set (0, "veqHpf", 160.0f); set (0, "veqB2F", 400.0f); set (0, "veqB2G", -3.0f); set (0, "veqB2Q", 1.70f);
+                set (0, "veqB4F", 3000.0f); set (0, "veqB4G", -2.0f); set (0, "veqB4Q", 1.41f); set (0, "veqLpf", 12000.0f);
                 resetSlotToDefaults (apvts, 1, MT::busVca);
-                set (1, "busThresh", -24.0f); set (1, "busRatio", 1.0f); set (1, "busAtk", 4.0f); set (1, "busRel", 4.0f); set (1, "busMakeup", 6.4f);
+                set (1, "busThresh", -22.8f); set (1, "busRatio", 1.0f); set (1, "busAtk", 4.0f); set (1, "busRel", 4.0f); set (1, "busMakeup", 7.4f);
                 resetSlotToDefaults (apvts, 2, MT::deEsser);
-                set (2, "dsFreq", 6000.0f); set (2, "dsSens", 60.0f); set (2, "dsRange", 9.0f);
+                set (2, "dsThresh", -52.5f); set (2, "dsRange", 9.0f); set (2, "dsHp", 6000.0f);
                 break;
 
-            case 14: // Airy Doubles: Curve EQ -> 3A Opto -> Silk DS -> Air Tone
+            case 14: // Airy Doubles: EQ -> Opto 2A -> De-Esser -> Tone
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
                 set (0, "veqHpf", 200.0f); set (0, "veqB2F", 300.0f); set (0, "veqB2G", -3.0f); set (0, "veqB5F", 10000.0f); set (0, "veqB5G", 3.0f);
-                resetSlotToDefaults (apvts, 1, MT::opto3A);
-                set (1, "optoPeak", 40.0f); set (1, "optoGain", 36.0f);
+                resetSlotToDefaults (apvts, 1, MT::opto2A);
+                set (1, "optoPeak", 49.9f); set (1, "optoGain", 33.8f);
                 resetSlotToDefaults (apvts, 2, MT::deEsser);
-                set (2, "dsFreq", 6500.0f); set (2, "dsSens", 60.0f); set (2, "dsRange", 9.0f);
+                set (2, "dsThresh", -54.0f); set (2, "dsRange", 9.5f); set (2, "dsHp", 6500.0f);
                 resetSlotToDefaults (apvts, 3, MT::toneShaper);
-                set (3, "tsAir", 6.0f); set (3, "tsOut", 6.2f);
+                set (3, "tsAir", 6.0f); set (3, "tsOut", 6.7f);
                 break;
 
-            case 15: // Telephone: Curve EQ (420 Hz - 3.4 kHz) -> Glow Sat (Iron) -> Black FET (20:1)
+            case 15: // Telephone: EQ (420 Hz - 3.4 kHz) -> Saturation (Iron) -> FET 76 (20:1)
                 resetSlotToDefaults (apvts, 0, MT::visualEq);
                 set (0, "veqHpf", 420.0f); set (0, "veqHpf24", 1.0f); set (0, "veqLpf", 3400.0f); set (0, "veqLpf24", 1.0f);
-                set (0, "veqB3F", 1600.0f); set (0, "veqB3G", 4.0f); set (0, "veqB3Q", 1.0f);
+                set (0, "veqB3F", 1600.0f); set (0, "veqB3G", 4.0f); set (0, "veqB3Q", 1.41f);
                 resetSlotToDefaults (apvts, 1, MT::saturation);
                 set (1, "satType", 1.0f); set (1, "satDrive", 80.0f); set (1, "satTone", 20.0f); set (1, "satMix", 100.0f);
                 resetSlotToDefaults (apvts, 2, MT::blackFet);
-                set (2, "fetIn", 8.0f); set (2, "fetOut", 6.8f); set (2, "fetRatio", 3.0f);
+                set (2, "fetIn", 12.2f); set (2, "fetOut", 6.1f); set (2, "fetRatio", 3.0f);
                 break;
 
-            case 16: // Gate & Clean Up: Noise Gate -> Curve EQ (low cut) -> Silk DS
+            case 16: // Gate & Clean Up: Gate -> EQ (low cut) -> De-Esser
                 resetSlotToDefaults (apvts, 0, MT::noiseGate);
                 set (0, "gateStyle", 1.0f); set (0, "gateThresh", -45.0f); set (0, "gateRatio", 5.0f); set (0, "gateRange", 30.0f);
                 resetSlotToDefaults (apvts, 1, MT::visualEq);
                 set (1, "veqHpf", 80.0f);
                 resetSlotToDefaults (apvts, 2, MT::deEsser);
+                set (2, "dsThresh", -54.0f); set (2, "dsRange", 7.0f);
+                break;
+
+            case 17: // Intimate Rider: EQ -> De-Esser -> Dynamix (MV2-style lift + hold) -> Tone -> Saturation
+                resetSlotToDefaults (apvts, 0, MT::visualEq);
+                set (0, "veqHpf", 85.0f); set (0, "veqB2F", 290.0f); set (0, "veqB2G", -2.2f); set (0, "veqB2Q", 2.69f);
+                set (0, "veqB4F", 3400.0f); set (0, "veqB4G", 1.5f);
+                resetSlotToDefaults (apvts, 1, MT::deEsser);
+                set (1, "dsThresh", -52.0f); set (1, "dsRange", 6.5f); set (1, "dsHp", 6800.0f); set (1, "dsBand", 1.0f);
+                resetSlotToDefaults (apvts, 2, MT::dynamix);
+                set (2, "dynLow", 8.0f); set (2, "dynHigh", -8.0f); set (2, "dynOut", -8.0f);
+                set (2, "compScHpf", 90.0f);
+                resetSlotToDefaults (apvts, 3, MT::toneShaper);
+                set (3, "tsWeight", 1.2f); set (3, "tsPresence", 1.2f); set (3, "tsAir", 4.0f);
+                resetSlotToDefaults (apvts, 4, MT::saturation);
+                set (4, "satType", 0.0f); set (4, "satDrive", 42.0f); set (4, "satMix", 45.0f); set (4, "satOut", 2.2f);
+                break;
+
+            case 18: // Upfront Vox: EQ -> De-Esser -> Rebirth (vocal comp + breath gate) -> Tone -> Saturation
+                resetSlotToDefaults (apvts, 0, MT::visualEq);
+                set (0, "veqHpf", 90.0f); set (0, "veqB2F", 275.0f); set (0, "veqB2G", -2.5f); set (0, "veqB2Q", 2.83f);
+                set (0, "veqB4F", 3200.0f); set (0, "veqB4G", 1.8f);
+                resetSlotToDefaults (apvts, 1, MT::deEsser);
+                set (1, "dsThresh", -53.0f); set (1, "dsRange", 7.0f); set (1, "dsHp", 6800.0f); set (1, "dsBand", 1.0f);
+                resetSlotToDefaults (apvts, 2, MT::renVox);
+                set (2, "rvGate", -50.0f); set (2, "rvComp", -12.5f); set (2, "rvGain", -8.5f);
+                set (2, "compScHpf", 85.0f);
+                resetSlotToDefaults (apvts, 3, MT::toneShaper);
+                set (3, "tsWeight", 1.0f); set (3, "tsPresence", 1.5f); set (3, "tsAir", 3.8f);
+                resetSlotToDefaults (apvts, 4, MT::saturation);
+                set (4, "satType", 0.0f); set (4, "satDrive", 38.0f); set (4, "satMix", 40.0f); set (4, "satOut", 1.9f);
                 break;
         }
     }
@@ -605,7 +640,7 @@ private:
     }
 
     // Session settings kept across every preset load (see loadPreset()).
-    static constexpr std::array<const char*, 4> globalParameterIds { "masterPower", "masterOversampling", "masterScSource", "masterScGain" };
+    static constexpr std::array<const char*, 5> globalParameterIds { "masterPower", "masterMute", "masterOversampling", "masterScSource", "masterScGain" };
 
     juce::AudioProcessorValueTreeState& apvts;
     juce::File presetsFolder;

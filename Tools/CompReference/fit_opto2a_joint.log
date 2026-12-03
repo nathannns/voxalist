@@ -1,0 +1,25 @@
+joint: start static 0.801 hf 0.880 timing 0.301 heavy gain 0.000 H3 0.00
+  it 0 cost 1.1819
+  it 50 cost 1.1244
+  it 100 cost 1.1077
+  it 150 cost 1.0934
+  it 200 cost 1.0848
+  it 250 cost 1.0821
+  it 300 cost 1.0796
+  it 350 cost 1.0727
+  it 400 cost 1.0671
+  it 450 cost 1.0638
+  it 500 cost 1.0598
+  it 550 cost 1.0587
+  it 600 cost 1.0582
+  it 650 cost 1.0581
+joint: pass 0 static 0.571 hf 0.853 timing 0.255 heavy gain 0.000 H3 0.00
+  it 0 cost 1.0556
+  it 50 cost 1.0556
+  it 100 cost 1.0504
+  it 150 cost 1.0451
+  it 200 cost 1.0446
+  it 250 cost 1.0441
+  it 300 cost 1.0432
+  it 350 cost 1.0427
+joint: pass 1 static 0.550 hf 0.856 timing 0.225 heavy gain 0.000 H3 0.00

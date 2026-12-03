@@ -21,8 +21,9 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     void refreshAllRackCards (bool forceRebuild = false);
-    void openExpandedCurveEq (int slotIndex);
-    void closeExpandedCurveEq();
+    // EQ and Gate open a full-size view over the rack.
+    void openExpanded (int slotIndex);
+    void closeExpanded();
 
     MasterIoSection& getMasterIoSection() noexcept { return masterIoSection; }
     const MasterIoSection& getMasterIoSection() const noexcept { return masterIoSection; }
@@ -219,6 +220,48 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
+    // Threadline-style "+" on the seam between two cards: invisible until hovered (or reached
+    // by keyboard); inserts an effect at that point of the chain.
+    class InsertModuleButton final : public juce::Button
+    {
+    public:
+        InsertModuleButton() : juce::Button ("Insert effect here")
+        {
+            setTooltip ("Insert an effect here");
+            setWantsKeyboardFocus (true);
+            setMouseClickGrabsKeyboardFocus (false);
+            setAlwaysOnTop (true); // straddles the seam, above both neighbours
+        }
+
+        void mouseEnter (const juce::MouseEvent& e) override { juce::Button::mouseEnter (e); hovering = true; repaint(); }
+        void mouseExit (const juce::MouseEvent& e) override  { juce::Button::mouseExit (e); hovering = false; repaint(); }
+
+        void paintButton (juce::Graphics& g, bool, bool down) override
+        {
+            const bool focused = hasKeyboardFocus (false);
+            if (! hovering && ! down && ! focused && VoxalistMenus::activeAnchor != this)
+                return;
+            const auto c = getLocalBounds().toFloat().getCentre();
+            const auto dot = juce::Rectangle<float> (20.0f, 20.0f).withCentre (c);
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillEllipse (dot.translated (0.0f, 1.5f));
+            g.setColour (down ? VoxalistColours::textMuted : VoxalistColours::textCream);
+            g.fillEllipse (dot);
+            g.setColour (VoxalistColours::cobaltBrand);
+            constexpr float r = 5.5f;
+            g.drawLine (c.x - r, c.y, c.x + r, c.y, 2.2f);
+            g.drawLine (c.x, c.y - r, c.x, c.y + r, 2.2f);
+            if (focused)
+            {
+                g.setColour (VoxalistColours::textCream.withAlpha (0.82f));
+                g.drawEllipse (dot.expanded (2.5f), 1.4f);
+            }
+        }
+
+    private:
+        bool hovering = false;
+    };
+
     void timerCallback() override;
     void paintSidechainStatus (juce::Graphics& g);
     void showPresetMenu();
@@ -228,6 +271,8 @@ private:
     void importPresetFromFile();
     void showPresetFolder();
     void layoutRackCards();
+    std::vector<int> filledSlots() const; // slots holding an effect, in chain order
+    void reorderRack (const std::vector<int>& chain); // chain = filled slots in their new order
     juce::Rectangle<int> getRackArea() const noexcept;
     juce::Rectangle<int> getMasterIoArea() const noexcept;
 
@@ -282,20 +327,30 @@ private:
     BarKnob scGainKnob;
     PowerRingButton masterPowerButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterPowerAttach;
+    MuteButton masterMuteButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> masterMuteAttach;
 
     MasterIoSection masterIoSection;
 
+    // The chain scrolls sideways once it is wider than nine 1x cards. Only filled slots show,
+    // followed by one empty "add" card while the rack has room.
+    static constexpr int rackSeam = 0, rackLeadIn = 12; // cards sit flush (no gap); room for the first "+"
+    juce::Viewport rackViewport;
+    juce::Component rackContent;
     std::array<std::unique_ptr<RackModuleCard>, VoxalistRack::numSlots> rackCards;
+    std::array<InsertModuleButton, VoxalistRack::numSlots> insertButtons; // [k] inserts before chain position k
     std::array<int, VoxalistRack::numSlots> cachedSlotWeights {};
 
     // Rockalizer-style live horizontal card-sliding state.
     int draggedSlot = -1;
     int dragGrabOffset = 0;
     int dragCurrentX = 0;
-    std::array<int, VoxalistRack::numSlots> visualOrder { 0, 1, 2, 3, 4, 5, 6, 7 };
+    std::vector<int> dragOrder; // filled slots in their order on screen while dragging
 
-    int expandedEqSlot = -1;
+    int expandedSlot = -1;
     std::unique_ptr<VisualEQEditor> expandedCurveEq;
+    std::unique_ptr<GateExpandedPanel> expandedGate;
+    VoxalistRack::ModuleType expandedType = VoxalistRack::ModuleType::empty;
     RackActionButton closeExpandedEqButton { "CLOSE", VoxalistColours::textCream };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VoxalistAudioProcessorEditor)

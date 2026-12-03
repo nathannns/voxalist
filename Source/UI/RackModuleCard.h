@@ -74,6 +74,7 @@ public:
     }
 
     const juce::Slider& getSlider() const noexcept { return slider; }
+    juce::Slider& getSliderForGestures() noexcept { return slider; } // for gesture hooks (EQ 73 Link I/O)
 
     void paint (juce::Graphics& g) override
     {
@@ -101,6 +102,249 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
+// A fader in its reference's look (VoxalistFaders): the slot can be a live level meter, and a valueBox /
+// badge cap carries the value. Paints itself; the travel is JUCE's, so the cap sits where the mouse puts it.
+class FaderSlider final : public juce::Slider
+{
+public:
+    struct Style
+    {
+        VoxalistFaders::Cap cap = VoxalistFaders::Cap::ribbed;
+        juce::Colour capColour = VoxalistFaders::ribbedDark;  // ring / badge accent, ribbed face
+        juce::Colour meterColour {};                          // the meter's fill, when wellWidth > 0
+        float wellWidth = 0.0f;                               // > 0: the slot is a level meter this wide
+        bool reduction = false;                               // the meter shows reduction, from the top
+        int marks = 0;                                        // faint scale marks: -1 left, +1 right
+        bool centreMark = false;                              // a stronger mark at the middle (0 dB of +-12)
+        bool reductionWell = false;                           // RVox Comp: a wide well with a 6 dB scale
+    };
+
+    FaderSlider (const Style& s, bool vertical) : style (s)
+    {
+        setSliderStyle (vertical ? juce::Slider::LinearVertical : juce::Slider::LinearHorizontal);
+        setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        setScrollWheelEnabled (false); // a swipe over the rack must not move faders
+    }
+
+    // The meter, in dB on the fader's own scale (a reduction meter takes dB of reduction). Instant rise, eased fall.
+    void setMeterDb (float db)
+    {
+        const auto at = [this] (double v) { return (float) valueToProportionOfLength (juce::jlimit (getMinimum(), getMaximum(), v)); };
+        const float target = style.reduction ? 1.0f - at (-db) : at (db);
+        const float next = target >= fill ? target : fill + 0.3f * (target - fill);
+        if (std::abs (next - fill) < 0.002f) return;
+        fill = next;
+        repaint();
+    }
+
+    std::function<void()> onDoubleClick; // set: replaces the default double-click reset (two-value faders)
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (onDoubleClick) onDoubleClick();
+        else juce::Slider::mouseDoubleClick (e);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        namespace VF = VoxalistFaders;
+        const bool vertical = isVertical();
+        const auto c = getLocalBounds().toFloat().getCentre();
+        const auto pos = [this] (double v) { return getPositionOfValue (v); };
+        const float lo = juce::jmin (pos (getMinimum()), pos (getMaximum())), hi = juce::jmax (pos (getMinimum()), pos (getMaximum()));
+        const auto slotRect = [&] (float w) { return vertical ? juce::Rectangle<float> (c.x - w * 0.5f, lo - 4.0f, w, hi - lo + 8.0f)
+                                                              : juce::Rectangle<float> (lo - 4.0f, c.y - w * 0.5f, hi - lo + 8.0f, w); };
+        const auto point = [&] (double v) { return vertical ? juce::Point<float> (c.x, pos (v)) : juce::Point<float> (pos (v), c.y); };
+
+        if (style.marks != 0 && vertical)
+        {
+            const float offset = style.wellWidth > 0.0f ? style.wellWidth * 0.5f + 3.5f : VF::capSize (style.cap).y * 0.5f + 3.0f;
+            VF::drawMarks (g, c.x + (float) style.marks * offset, lo, hi, style.marks, VoxalistColours::inkOf (*this), style.centreMark);
+        }
+
+        if (style.reductionWell)
+        {
+            const auto wellR = slotRect ((float) getWidth() - 18.0f);
+            VF::drawReductionWell (g, wellR, fill);
+            g.setColour (style.capColour); // the badge rides a line across the well
+            g.fillRect (wellR.getX(), point (getValue()).y - 1.0f, wellR.getWidth(), 2.0f);
+        }
+        else if (style.wellWidth > 0.0f)
+        {
+            VF::drawMeter (g, slotRect (style.wellWidth), fill, style.reduction, style.meterColour);
+        }
+        else
+        {
+            g.setColour (VF::slotFor (VoxalistColours::faceOf (*this)));
+            g.fillRoundedRectangle (slotRect (3.0f).reduced (vertical ? 0.0f : 2.5f, vertical ? 2.5f : 0.0f), 1.5f);
+        }
+
+        if (getSliderStyle() == juce::Slider::TwoValueVertical)
+        {
+            VF::drawCap (g, point (getMinValue()), true, style.cap, style.capColour);
+            VF::drawCap (g, point (getMaxValue()), true, style.cap, style.capColour);
+            return;
+        }
+        const bool labelled = style.cap == VF::Cap::valueBox || style.cap == VF::Cap::badge;
+        VF::drawCap (g, point (getValue()), vertical, style.cap, style.capColour, labelled ? juce::String (getValue(), 1) : juce::String());
+    }
+
+private:
+    Style style;
+    float fill = 0.0f;
+};
+
+// A fader cell: title above, the value below (a horizontal fader: right of the title) unless the cap carries it.
+// meterIndex: which of the slot's fader meters (RackChainEngine::getSlotFaderMeterDb) its slot shows, -1 = none.
+// Rebirth's Comp sits in a lighter housing.
+class RackFaderCell final : public juce::Component
+{
+public:
+    RackFaderCell (juce::AudioProcessorValueTreeState& apvts, const juce::String& paramId, const juce::String& label,
+                   const FaderSlider::Style& style, bool vertical, int meterIdx)
+        : meterIndex (meterIdx), title (label), slider (style, vertical), isVertical (vertical), housing (style.reductionWell),
+          valueInCap (style.cap == VoxalistFaders::Cap::valueBox || style.cap == VoxalistFaders::Cap::badge)
+    {
+        setInterceptsMouseClicks (false, true);
+        slider.onValueChange = [this] { if (! valueInCap) repaint(); };
+        addAndMakeVisible (slider);
+        attachment = attachControlWithReset (apvts, paramId, slider);
+    }
+
+    void setMeterDb (float db) { slider.setMeterDb (db); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto ink = VoxalistColours::inkOf (*this);
+        if (housing)
+        {
+            g.setColour (VoxalistColours::faceOf (*this).brighter (0.18f));
+            g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f, 0.0f), 12.0f);
+        }
+        g.setColour (ink);
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        if (isVertical) g.drawText (title, 0, 5, getWidth(), 12, juce::Justification::centred, false);
+        else            g.drawText (title, 3, 0, getWidth() - 6, 12, juce::Justification::centredLeft, false);
+        if (valueInCap) return;
+        const auto value = slider.getTextFromValue (slider.getValue());
+        g.setColour (ink.withAlpha (0.92f));
+        if (isVertical)
+        {
+            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+            g.drawFittedText (value, 0, getHeight() - 15, getWidth(), 14, juce::Justification::centred, 1, 0.7f); // narrow Rebirth columns
+        }
+        else
+        {
+            g.drawText (value, 3, 0, getWidth() - 6, 12, juce::Justification::centredRight, false);
+        }
+    }
+
+    void resized() override
+    {
+        if (isVertical) slider.setBounds (getLocalBounds().withTrimmedTop (housing ? 22 : 18).withTrimmedBottom (valueInCap ? (housing ? 8 : 0) : 18));
+        else            slider.setBounds (getLocalBounds().withTrimmedTop (12));
+    }
+
+    const int meterIndex;
+
+private:
+    juce::String title;
+    FaderSlider slider;
+    const bool isVertical, housing, valueInCap;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+};
+
+// Rider's RANGE (Min and Max caps on one slot) and RIDER (the live ride, display only) side by side, the
+// range window shaded across both like Vocal Rider's fader. +-12 dB.
+class RideRangeCell final : public juce::Component
+{
+public:
+    RideRangeCell (juce::AudioProcessorValueTreeState& apvts, int slotIndex)
+        : range ({ VoxalistFaders::Cap::ribbed, VoxalistFaders::ribbedDark }, true)
+    {
+        setInterceptsMouseClicks (false, true);
+        range.setSliderStyle (juce::Slider::TwoValueVertical);
+        range.setRange (-12.0, 12.0, 0.1);
+        range.setMinAndMaxValues (-12.0, 12.0, juce::dontSendNotification);
+        auto& pMin = *apvts.getParameter (VoxalistRack::slotParamId (slotIndex, "vrMin"));
+        auto& pMax = *apvts.getParameter (VoxalistRack::slotParamId (slotIndex, "vrMax"));
+        minAttach = std::make_unique<juce::ParameterAttachment> (pMin, [this] (float v) { range.setMinValue (v, juce::dontSendNotification, true); repaint(); }, apvts.undoManager);
+        maxAttach = std::make_unique<juce::ParameterAttachment> (pMax, [this] (float v) { range.setMaxValue (v, juce::dontSendNotification, true); repaint(); }, apvts.undoManager);
+        range.onDragStart = [this] { dragged = range.getThumbBeingDragged(); if (auto* a = attachFor (dragged)) a->beginGesture(); };
+        range.onValueChange = [this]
+        {
+            if (dragged == 1) minAttach->setValueAsPartOfGesture ((float) range.getMinValue());
+            if (dragged == 2) maxAttach->setValueAsPartOfGesture ((float) range.getMaxValue());
+            repaint();
+        };
+        range.onDragEnd = [this] { if (auto* a = attachFor (dragged)) a->endGesture(); dragged = -1; };
+        range.onDoubleClick = [this, &pMin, &pMax]
+        {
+            minAttach->setValueAsCompleteGesture (pMin.convertFrom0to1 (pMin.getDefaultValue()));
+            maxAttach->setValueAsCompleteGesture (pMax.convertFrom0to1 (pMax.getDefaultValue()));
+        };
+        minAttach->sendInitialUpdate();
+        maxAttach->sendInitialUpdate();
+        addAndMakeVisible (range);
+    }
+
+    void setRide (float db)
+    {
+        if (std::abs (db - rideDb) < 0.02f) return;
+        rideDb = db;
+        repaint (riderColumn());
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        namespace VF = VoxalistFaders;
+        const auto ink = VoxalistColours::inkOf (*this);
+        const auto col = riderColumn();
+        const float rx = (float) col.getCentreX();
+        const auto yOf = [this] (double db) { return (float) range.getY() + range.getPositionOfValue (juce::jlimit (-12.0, 12.0, db)); };
+        g.setColour (ink);
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText ("RANGE", range.getX(), 5, range.getWidth(), 12, juce::Justification::centred, false);
+        g.drawText ("RIDER", col.getX(), 5, col.getWidth(), 12, juce::Justification::centred, false);
+
+        const float yMax = yOf (range.getMaxValue()), yMin = yOf (range.getMinValue()), rangeX = (float) range.getBounds().getCentreX();
+        g.setColour (ink.withAlpha (0.08f));
+        g.fillRoundedRectangle (rangeX - 12.0f, yMax, rx - rangeX + 24.0f, yMin - yMax, 4.0f);
+
+        const float top = yOf (12.0), bottom = yOf (-12.0);
+        g.setColour (VF::slotFor (VoxalistColours::faceOf (*this)));
+        g.fillRoundedRectangle (rx - 2.0f, top - 1.5f, 4.0f, bottom - top + 3.0f, 2.0f);
+        VF::drawMarks (g, rx + VF::capSize (VF::Cap::ribbedLarge).y * 0.5f + 3.0f, top, bottom, 1, ink, true);
+        VF::drawCap (g, { rx, yOf (rideDb) }, true, VF::Cap::ribbedLarge, VF::ribbedLight);
+
+        const auto signedDb = [] (double v)
+        {
+            const auto s = std::abs (v - std::round (v)) < 0.05 ? juce::String (juce::roundToInt (v)) : juce::String (v, 1);
+            return v > 0.04 ? "+" + s : s;
+        };
+        g.setColour (ink.withAlpha (0.92f));
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.drawText (signedDb (range.getMinValue()) + " / " + signedDb (range.getMaxValue()), range.getX() - 4, getHeight() - 15, range.getWidth() + 8, 14,
+                    juce::Justification::centred, false);
+        g.drawText ((rideDb >= 0.05f ? "+" : "") + juce::String (rideDb, 1) + " dB", col.getX(), getHeight() - 15, col.getWidth(), 14,
+                    juce::Justification::centred, false);
+    }
+
+    void resized() override
+    {
+        range.setBounds (0, 18, juce::roundToInt ((float) getWidth() * 0.45f), getHeight() - 36);
+    }
+
+private:
+    juce::Rectangle<int> riderColumn() const { return getLocalBounds().withTrimmedLeft (range.getRight()); }
+    juce::ParameterAttachment* attachFor (int thumb) const { return thumb == 1 ? minAttach.get() : thumb == 2 ? maxAttach.get() : nullptr; }
+
+    FaderSlider range;
+    std::unique_ptr<juce::ParameterAttachment> minAttach, maxAttach;
+    int dragged = -1;
+    float rideDb = 0.0f;
+};
+
 // RAII toggle wrapper: attachment is declared AFTER button so C++ reverse member
 // destruction guarantees ~ButtonParameterAttachment runs while button is alive.
 struct AttachedToggle
@@ -115,23 +359,6 @@ struct AttachedToggle
         : button (label, col),
           attachment (std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, paramId, button))
     {
-    }
-};
-
-// RAII fader wrapper: attachment is declared AFTER slider so C++ reverse member
-// destruction guarantees ~SliderParameterAttachment NEVER touches a dead Slider.
-struct AttachedFader
-{
-    juce::Slider slider { juce::Slider::LinearVertical, juce::Slider::NoTextBox };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-
-    AttachedFader (juce::AudioProcessorValueTreeState& apvts,
-                   const juce::String& paramId,
-                   juce::Colour accent)
-    {
-        slider.setColour (juce::Slider::trackColourId, accent);
-        slider.setScrollWheelEnabled (false);
-        attachment = attachControlWithReset (apvts, paramId, slider);
     }
 };
 
@@ -231,10 +458,29 @@ private:
     std::vector<std::unique_ptr<RackToggleButton>> buttons;
 };
 
-// Interactive mini Pro-Q 2 / Renaissance Curve EQ display embedded right inside
-// the vertical Curve EQ rack module card (with draggable L/1/2/3/4/R nodes,
+// Interactive mini Pro-Q 2 / Renaissance EQ display embedded right inside
+// the vertical EQ rack module card (with draggable L/1/2/3/4/R nodes,
 // scroll-wheel Q, live FFT spectrum, and top-left expand button to open the
-// full-size Curve EQ overlay when desired).
+// full-size EQ overlay when desired).
+// The small "open full controls" icon in a screen's top-left corner (EQ, Gate).
+inline juce::Rectangle<float> expandIconRect() noexcept { return { 6.0f, 6.0f, 15.0f, 15.0f }; }
+
+inline void drawExpandIcon (juce::Graphics& g)
+{
+    const auto ex = expandIconRect();
+    g.setColour (juce::Colour (0xcc141820));
+    g.fillRect (ex);
+    g.setColour (VoxalistColours::textMuted.brighter (0.2f));
+    g.drawRect (ex, 1.0f);
+    const float x1 = ex.getX() + 3.5f, y1 = ex.getBottom() - 3.5f;
+    const float x2 = ex.getRight() - 3.5f, y2 = ex.getY() + 3.5f;
+    g.drawLine (x1, y1, x2, y2, 1.15f);
+    g.drawLine (x2 - 3.2f, y2, x2, y2, 1.15f);
+    g.drawLine (x2, y2, x2, y2 + 3.2f, 1.15f);
+    g.drawLine (x1, y1 - 3.2f, x1, y1, 1.15f);
+    g.drawLine (x1, y1, x1 + 3.2f, y1, 1.15f);
+}
+
 class InCardCurveEqScreen final : public juce::Component
 {
 public:
@@ -419,6 +665,14 @@ public:
                 bMode[(size_t) bi] = CurveEq::modeFor (bi, shelfId != nullptr && rd (shelfId) >= 0.5);
             }
 
+            // The DSP's own designs (bands + low-pass matched to analog), built once per paint.
+            std::array<TptSvf, nb> bandFilters;
+            for (size_t bi = 0; bi < (size_t) nb; ++bi)
+                bandFilters[bi].setMatched (bMode[bi], sr, bF[bi], CurveEq::designQ (bMode[bi] != TptSvf::Mode::bell, bQ[bi]), bG[bi]);
+            TptSvf lpfA, lpfB;
+            lpfA.setMatched (TptSvf::Mode::lowPass, sr, lpfF, lpf24 ? 0.5412 : 0.7071);
+            lpfB.setMatched (TptSvf::Mode::lowPass, sr, lpfF, 1.3066);
+
             // Pro-Q 2 shaded individual band fills + glowing composite curve.
             std::array<juce::Path, nb> bandFills;
             juce::Path curve;
@@ -435,13 +689,13 @@ public:
                 }
                 if (lpfF < 19900.0)
                 {
-                    total += TptSvf::magnitudeDb (TptSvf::Mode::lowPass, sr, lpfF, lpf24 ? 0.5412 : 0.7071, 0.0, hz);
-                    if (lpf24) total += TptSvf::magnitudeDb (TptSvf::Mode::lowPass, sr, lpfF, 1.3066, 0.0, hz);
+                    total += lpfA.responseDb (sr, hz);
+                    if (lpf24) total += lpfB.responseDb (sr, hz);
                 }
 
                 for (size_t bi = 0; bi < (size_t) nb; ++bi)
                 {
-                    const double d = std::abs (bG[bi]) > 0.02 ? TptSvf::magnitudeDb (bMode[bi], sr, bF[bi], bQ[bi], bG[bi], hz) : 0.0;
+                    const double d = std::abs (bG[bi]) > 0.02 ? bandFilters[bi].responseDb (sr, hz) : 0.0;
                     total += d;
                     const float by = dbToY ((float) d, r);
                     if (i == 0) { bandFills[bi].startNewSubPath (x, zeroY); bandFills[bi].lineTo (x, by); }
@@ -483,19 +737,7 @@ public:
                 g.drawText (CurveEq::labels[(size_t) i], box.toNearestInt(), juce::Justification::centred, false);
             }
 
-            // Sharp-edged expand button icon in top-left corner.
-            const auto ex = expandRect();
-            g.setColour (juce::Colour (0xcc141820));
-            g.fillRect (ex);
-            g.setColour (VoxalistColours::textMuted.brighter (0.2f));
-            g.drawRect (ex, 1.0f);
-            const float x1 = ex.getX() + 3.5f, y1 = ex.getBottom() - 3.5f;
-            const float x2 = ex.getRight() - 3.5f, y2 = ex.getY() + 3.5f;
-            g.drawLine (x1, y1, x2, y2, 1.15f);
-            g.drawLine (x2 - 3.2f, y2, x2, y2, 1.15f);
-            g.drawLine (x2, y2, x2, y2 + 3.2f, 1.15f);
-            g.drawLine (x1, y1 - 3.2f, x1, y1, 1.15f);
-            g.drawLine (x1, y1, x1 + 3.2f, y1, 1.15f);
+            drawExpandIcon (g);
         }
 
         g.setColour (VoxalistColours::borderSubtle);
@@ -504,7 +746,7 @@ public:
 
 private:
     juce::Rectangle<float> plotArea() const noexcept { return getLocalBounds().toFloat().reduced (6.0f, 8.0f); }
-    juce::Rectangle<float> expandRect() const noexcept { return { 6.0f, 6.0f, 15.0f, 15.0f }; }
+    juce::Rectangle<float> expandRect() const noexcept { return expandIconRect(); }
 
     static float hzToX (float hz, juce::Rectangle<float> r) noexcept
     {
@@ -558,21 +800,64 @@ private:
     RtaAnalyzerEngine rtaEngine;
 };
 
-// Live 10-band RTA bar + peak-hold screen aligned directly above the 10-Band GEQ faders!
-class InCardGeqRtaScreen final : public juce::Component
+// Dynamic EQ screen, styled like EQ's: grid, live spectrum, each band's full-Range bell
+// (shaded), the live curve (bright), and a numbered handle per band at its Freq / Range.
+// Drag a handle for Freq (x) and Range (y), double-click turns the band off, the wheel sets Q.
+class InCardDynamicEqScreen final : public juce::Component
 {
 public:
-    InCardGeqRtaScreen (VoxalistAudioProcessor& proc, int slotIdx)
-        : processor (proc), slotIndex (slotIdx)
+    static constexpr std::array<juce::uint32, 3> bandColours { 0xfff0be5b, 0xff5cd69a, 0xffb48cf0 };
+
+    InCardDynamicEqScreen (VoxalistAudioProcessor& proc, int slotIdx, std::function<void (int)> onBandSelectedCallback)
+        : processor (proc), apvts (proc.getApvts()), slotIndex (slotIdx), onBandSelected (std::move (onBandSelectedCallback))
     {
-        setInterceptsMouseClicks (false, false);
     }
 
-    void tickSpectrum()
+    void setSelectedBand (int b) { selectedBand = juce::jlimit (0, 2, b); repaint(); }
+
+    void tick()
     {
         rtaEngine.updateFromFifo (processor.getRackEngine().getSlotSpectrumFifo (slotIndex),
                                   processor.getRackEngine().getHostSampleRate());
         repaint();
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (hitBand (e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        draggingBand = hitBand (e.position);
+        if (draggingBand >= 0)
+        {
+            selectedBand = draggingBand;
+            if (onBandSelected) onBandSelected (draggingBand);
+            repaint();
+        }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (draggingBand < 0) return;
+        const auto r = plotArea();
+        set (draggingBand, "F", xToHz (juce::jlimit (r.getX(), r.getRight(), e.position.x), r));
+        set (draggingBand, "R", yToDb (juce::jlimit (r.getY(), r.getBottom(), e.position.y), r));
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { draggingBand = -1; }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (const int hit = hitBand (e.position); hit >= 0)
+            set (hit, "R", 0.0f);
+    }
+
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
+    {
+        if (auto* qp = apvts.getParameter (id (selectedBand, "Q")))
+            qp->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, qp->getValue() + wheel.deltaY * 0.14f));
     }
 
     void paint (juce::Graphics& g) override
@@ -580,56 +865,158 @@ public:
         const auto b = getLocalBounds().toFloat();
         g.setColour (VoxalistColours::oledScreen);
         g.fillRect (b);
-
-        const double sr = juce::jmax (44100.0, processor.getRackEngine().getHostSampleRate());
-        static constexpr std::array<float, 10> centers {
-            50.0f, 100.0f, 200.0f, 350.0f, 700.0f, 1400.0f, 2800.0f, 5000.0f, 8000.0f, 14000.0f
-        };
-
-        const auto area = b.reduced (6.0f, 7.0f);
-        const float colW = area.getWidth() / 10.0f;
-
-        for (size_t i = 0; i < 10; ++i)
+        const auto r = plotArea();
         {
-            const float fc = centers[i];
-            const float db = rtaEngine.pooledPostDb (sr, fc * 0.72f, fc * 1.38f);
-            const float pk = rtaEngine.pooledPeakDb (sr, fc * 0.72f, fc * 1.38f);
-            const float norm = RtaAnalyzerEngine::rtaDbToNorm (db);
-            const float pkNorm = RtaAnalyzerEngine::rtaDbToNorm (pk);
+            juce::Graphics::ScopedSaveState clip (g);
+            g.reduceClipRegion (getLocalBounds());
 
-            const float bx = area.getX() + (float) i * colW + 3.0f;
-            const float bw = juce::jmax (4.0f, colW - 6.0f);
-            const float bh = norm * area.getHeight();
-
-            g.setColour (juce::Colour (0xff152642));
-            g.fillRect (bx, area.getY(), bw, area.getHeight());
-
-            if (bh > 1.0f)
+            g.setFont (juce::FontOptions (8.5f, juce::Font::bold));
+            static constexpr std::array<float, 8> gridFreqs { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f };
+            static constexpr std::array<const char*, 8> gridLabels { "50", "100", "200", "500", "1k", "2k", "5k", "10k" };
+            for (size_t gi = 0; gi < gridFreqs.size(); ++gi)
             {
-                const juce::Colour barCol = norm > 0.85f ? VoxalistColours::compAmber : juce::Colour (0xff9ad0f5);
-                g.setColour (barCol.withAlpha (0.88f));
-                g.fillRect (bx, area.getBottom() - bh, bw, bh);
+                const float gx = hzToX (gridFreqs[gi], r);
+                g.setColour (juce::Colours::white.withAlpha (gi % 3 == 1 ? 0.10f : 0.045f));
+                g.drawVerticalLine (juce::roundToInt (gx), b.getY(), b.getBottom());
+                g.setColour (VoxalistColours::textDim.brighter (0.15f));
+                g.drawText (gridLabels[gi], juce::roundToInt (gx - 13.0f), juce::roundToInt (b.getBottom() - 13.0f), 26, 11,
+                            juce::Justification::centred, false);
+            }
+            for (float dbLine : { 12.0f, 6.0f, 0.0f, -6.0f, -12.0f })
+            {
+                g.setColour (juce::Colours::white.withAlpha (dbLine == 0.0f ? 0.20f : 0.05f));
+                g.drawHorizontalLine (juce::roundToInt (dbToY (dbLine, r)), r.getX(), r.getRight());
             }
 
-            if (pkNorm > 0.03f)
+            const double sr = juce::jmax (44100.0, processor.getRackEngine().getHostSampleRate());
+            rtaEngine.drawSpectrum (g, r, sr);
+
+            const float zeroY = dbToY (0.0f, r);
+            const int pts = juce::jmax (64, (int) r.getWidth() / 2);
+            juce::Path live;
+            std::array<juce::Path, 3> fills, moving; // full Range (static) and the band's live gain (animated)
+            std::array<TptSvf, 3> fullBell, liveBell; // the DSP's matched bells, designed once per paint
+            std::array<float, 3> now {};
+            for (int band = 0; band < 3; ++band)
             {
-                const float py = area.getBottom() - pkNorm * area.getHeight();
-                g.setColour (VoxalistColours::textCream.withAlpha (0.85f));
-                g.drawHorizontalLine (juce::roundToInt (py), bx, bx + bw);
+                now[(size_t) band] = processor.getRackEngine().getSlotDynamicEqGain (slotIndex, band);
+                fullBell[(size_t) band].setMatched (TptSvf::Mode::bell, sr, value (band, "F"), CurveEq::designQ (false, value (band, "Q")), value (band, "R"));
+                liveBell[(size_t) band].setMatched (TptSvf::Mode::bell, sr, value (band, "F"), CurveEq::designQ (false, value (band, "Q")), now[(size_t) band]);
+            }
+            for (int i = 0; i <= pts; ++i)
+            {
+                const float x = r.getX() + (float) i * (r.getWidth() / (float) pts);
+                const double hz = xToHz (x, r);
+                double total = 0.0;
+                for (int band = 0; band < 3; ++band)
+                {
+                    const double range = value (band, "R");
+                    const double full = std::abs (range) > 0.01 ? fullBell[(size_t) band].responseDb (sr, hz) : 0.0;
+                    const double nowDb = std::abs (now[(size_t) band]) > 0.01f ? liveBell[(size_t) band].responseDb (sr, hz) : 0.0;
+                    total += nowDb;
+                    const float fy = dbToY ((float) full, r), my = dbToY ((float) nowDb, r);
+                    if (i == 0)
+                    {
+                        fills[(size_t) band].startNewSubPath (x, zeroY);
+                        moving[(size_t) band].startNewSubPath (x, zeroY);
+                    }
+                    fills[(size_t) band].lineTo (x, fy);
+                    moving[(size_t) band].lineTo (x, my);
+                }
+                const float y = dbToY ((float) total, r);
+                if (i == 0) live.startNewSubPath (x, y); else live.lineTo (x, y);
+            }
+            for (int band = 0; band < 3; ++band)
+            {
+                const juce::Colour c (bandColours[(size_t) band]);
+                const bool sel = band == selectedBand;
+                g.setColour (c.withAlpha (sel ? 0.45f : 0.28f)); // outline of how far the band may go (still open)
+                g.strokePath (fills[(size_t) band], juce::PathStrokeType (1.0f));
+                for (auto* p : { &fills[(size_t) band], &moving[(size_t) band] })
+                {
+                    p->lineTo (r.getRight(), zeroY);
+                    p->closeSubPath();
+                }
+                g.setColour (c.withAlpha (sel ? 0.10f : 0.05f));
+                g.fillPath (fills[(size_t) band]);
+                if (std::abs (now[(size_t) band]) > 0.01f) // what it is doing right now
+                {
+                    g.setColour (c.withAlpha (sel ? 0.62f : 0.46f));
+                    g.fillPath (moving[(size_t) band]);
+                }
+            }
+            g.setColour (juce::Colour (0xfff5d57a).withAlpha (0.28f));
+            g.strokePath (live, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (juce::Colour (0xffffde82));
+            g.strokePath (live, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+            for (int band = 0; band < 3; ++band)
+            {
+                const auto p = handlePos (band, r);
+                const float rad = band == selectedBand ? 7.5f : 6.5f;
+                const juce::Colour c (bandColours[(size_t) band]);
+                const bool active = std::abs (value (band, "R")) > 0.01;
+                if (band == selectedBand)
+                {
+                    g.setColour (c.withAlpha (0.30f));
+                    g.fillEllipse (p.x - rad - 3.0f, p.y - rad - 3.0f, (rad + 3.0f) * 2.0f, (rad + 3.0f) * 2.0f);
+                }
+                g.setColour (active ? c : c.withAlpha (0.45f));
+                g.fillEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f);
+                g.setColour (juce::Colour (0xff0a0c10));
+                g.drawText (juce::String (band + 1), juce::Rectangle<float> (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f),
+                            juce::Justification::centred, false);
             }
         }
-
-        g.setColour (VoxalistColours::inkOf (*this).withAlpha (0.50f));
+        g.setColour (VoxalistColours::borderSubtle);
         g.drawRect (b, 1.0f);
     }
 
 private:
+    juce::String id (int band, const char* what) const { return VoxalistRack::slotParamId (slotIndex, ("deqB" + juce::String (band + 1) + what).toRawUTF8()); }
+    double value (int band, const char* what) const { auto* p = apvts.getRawParameterValue (id (band, what)); return p != nullptr ? p->load() : 0.0; }
+    void set (int band, const char* what, float v) { VoxalistPresets::setPlainValue (apvts, id (band, what), v); }
+
+    juce::Rectangle<float> plotArea() const noexcept { return getLocalBounds().toFloat().reduced (6.0f, 8.0f); }
+    static float hzToX (float hz, juce::Rectangle<float> r) noexcept
+    {
+        return r.getX() + (std::log10 (juce::jlimit (20.0f, 20000.0f, hz) / 20.0f) / 3.0f) * r.getWidth();
+    }
+    static float xToHz (float x, juce::Rectangle<float> r) noexcept
+    {
+        return 20.0f * std::pow (1000.0f, juce::jlimit (0.0f, 1.0f, (x - r.getX()) / juce::jmax (1.0f, r.getWidth())));
+    }
+    static float dbToY (float db, juce::Rectangle<float> r) noexcept
+    {
+        return r.getBottom() - ((juce::jlimit (-18.0f, 18.0f, db) + 18.0f) / 36.0f) * r.getHeight();
+    }
+    static float yToDb (float y, juce::Rectangle<float> r) noexcept
+    {
+        return juce::jlimit (0.0f, 1.0f, (r.getBottom() - y) / juce::jmax (1.0f, r.getHeight())) * 36.0f - 18.0f;
+    }
+    juce::Point<float> handlePos (int band, juce::Rectangle<float> r) const
+    {
+        return { hzToX ((float) value (band, "F"), r), dbToY ((float) value (band, "R"), r) };
+    }
+    int hitBand (juce::Point<float> pt) const
+    {
+        const auto r = plotArea();
+        int best = -1;
+        float bestD = 11.0f;
+        for (int band = 0; band < 3; ++band)
+            if (const float d = pt.getDistanceFrom (handlePos (band, r)); d <= bestD) { bestD = d; best = band; }
+        return best;
+    }
+
     VoxalistAudioProcessor& processor;
-    int slotIndex = 0;
+    juce::AudioProcessorValueTreeState& apvts;
+    int slotIndex = 0, selectedBand = 1, draggingBand = -1;
+    std::function<void (int)> onBandSelected;
     RtaAnalyzerEngine rtaEngine;
 };
 
-// Dark OLED screen for Air Tone, Silk DS, and Glow Sat inside vertical rack cards.
+// Dark OLED screen for Tone, De-Esser, and Saturation inside vertical rack cards.
 class InCardSignalScreen final : public juce::Component
 {
 public:
@@ -692,31 +1079,76 @@ public:
                 if (i == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
             }
         }
+        else if (type == VoxalistRack::ModuleType::pultec)
+        {
+            // The analog response of the panel settings, 20 Hz..20 kHz, +-20 dB.
+            PultecModule::Settings s;
+            s.voice = juce::roundToInt (rd ("eqpVoice"));
+            s.lowFreq = juce::roundToInt (rd ("eqpLf")); s.lowBoost = rd ("eqpLb"); s.lowAtten = rd ("eqpLa");
+            s.highFreq = juce::roundToInt (rd ("eqpHf")); s.highBoost = rd ("eqpHb"); s.bandwidth = rd ("eqpBw");
+            s.attenSel = juce::roundToInt (rd ("eqpAs")); s.highAtten = rd ("eqpHa");
+            const double outDb = rd ("eqpOut");
+            for (int i = 0; i <= 96; ++i)
+            {
+                const float t = (float) i / 96.0f;
+                const double hz = 20.0 * std::pow (1000.0, (double) t);
+                const double db = PultecModule::responseDb (s, hz) + outDb;
+                const float x = plot.getX() + t * plot.getWidth();
+                const float y = plot.getCentreY() - juce::jlimit (-20.0f, 20.0f, (float) db) / 20.0f * (plot.getHeight() * 0.45f);
+                if (i == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
+            }
+        }
+        else if (type == VoxalistRack::ModuleType::neve73)
+        {
+            // The EQ's analog response + Input + Output, 20 Hz..20 kHz, +-20 dB.
+            Neve73Module::Settings s;
+            s.voice = rd ("n73Voice") >= 0.5f ? Neve73Module::btq : Neve73Module::vntg;
+            s.hpf = juce::roundToInt (rd ("n73Hpf"));
+            s.lowFreq = juce::roundToInt (rd ("n73Lf")); s.lowGain = rd ("n73Lg");
+            s.midFreq = juce::roundToInt (rd ("n73Mf")); s.midGain = rd ("n73Mg");
+            s.highOn = rd ("n73Hon") >= 0.5f ? 1 : 0; s.highGain = rd ("n73Hg");
+            s.eqIn = rd ("n73Eq") >= 0.5f ? 1 : 0;
+            const double ioDb = rd ("n73In") + rd ("n73Out");
+            for (int i = 0; i <= 96; ++i)
+            {
+                const float t = (float) i / 96.0f;
+                const double hz = 20.0 * std::pow (1000.0, (double) t);
+                const double db = Neve73Module::responseDb (s, hz) + ioDb;
+                const float x = plot.getX() + t * plot.getWidth();
+                const float y = plot.getCentreY() - juce::jlimit (-20.0f, 20.0f, (float) db) / 20.0f * (plot.getHeight() * 0.45f);
+                if (i == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
+            }
+        }
         else if (type == VoxalistRack::ModuleType::deEsser)
         {
             g.drawText ("-" + juce::String (meterDb, 1) + " dB", getWidth() - 68, 4, 60, 13, juce::Justification::centredRight, false);
-            const double fc = rd ("dsFreq");
-            const bool bell = rd ("dsBell") >= 0.5f;
-            const double split = juce::jmax (1800.0, fc * 0.72); // DeEsserModule's LR4 crossover
+            const int dsBand = juce::jlimit (0, 2, juce::roundToInt (rd ("dsBand")));
+            const auto& dsv = DeEsserModule::proDsVoicing;
+            const double shelfHz = juce::jmin (0.45 * 48000.0, (double) (dsv.shelfRatio * rd ("dsHp")));
+            const double bellHz = juce::jmin (0.45 * 48000.0, (double) rd ("dsHp"));
+            const auto xFor = [&] (double hz) { return plot.getX() + (float) (std::log (hz / 1000.0) / std::log (20.0)) * plot.getWidth(); };
+            // The detection band (High-Pass .. Low-Pass), shaded.
+            const float bx0 = xFor (juce::jlimit (1000.0, 20000.0, (double) rd ("dsHp"))), bx1 = xFor (juce::jlimit (1000.0, 20000.0, (double) rd ("dsLp")));
+            g.setColour (accent.withAlpha (0.08f));
+            g.fillRect (juce::jmin (bx0, bx1), plot.getY(), std::abs (bx1 - bx0), plot.getHeight());
             const auto pathFor = [&] (double cutDb)
             {
-                // 1-20 kHz so FREQ (2.5-12 kHz) spans half the screen; 0..-18 dB = full RANGE.
+                // 1-20 kHz; 0..-24 dB = full RANGE. Wide ducks everything, Shelf / Bell cut only their band.
                 juce::Path p;
                 for (int i = 0; i <= 56; ++i)
                 {
                     const float t = (float) i / 56.0f;
                     const double hz = 1000.0 * std::pow (20.0, (double) t);
-                    const double r4 = std::pow (hz / split, 4.0);
-                    const double db = bell ? TptSvf::magnitudeDb (TptSvf::Mode::bell, 48000.0, fc, 2.4, -cutDb, hz)
-                                           : 20.0 * std::log10 ((1.0 + juce::Decibels::decibelsToGain (-cutDb) * r4) / (1.0 + r4));
+                    const double db = dsBand == 1 ? TptSvf::magnitudeDb (TptSvf::Mode::highShelf, 48000.0, shelfHz, dsv.shelfQ, -cutDb, hz)
+                                    : dsBand == 2 ? TptSvf::magnitudeDb (TptSvf::Mode::bell, 96000.0, bellHz, dsv.bellQ, -cutDb, hz) : -cutDb;
                     const float x = plot.getX() + t * plot.getWidth();
-                    const float y = plot.getY() + 8.0f - juce::jlimit (-18.0f, 2.0f, (float) db) / 18.0f * (plot.getHeight() - 12.0f);
+                    const float y = plot.getY() + 8.0f - juce::jlimit (-24.0f, 2.0f, (float) db) / 24.0f * (plot.getHeight() - 12.0f);
                     if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
                 }
                 return p;
             };
 
-            // Dim: the most RANGE can cut at this FREQ/shape. Bright (below): what is cut right now.
+            // Dim: the most RANGE can cut. Bright (below): what is cut right now.
             auto maxCut = pathFor (rd ("dsRange"));
             g.setColour (accent.withAlpha (0.6f));
             g.strokePath (maxCut, juce::PathStrokeType (1.5f));
@@ -752,19 +1184,30 @@ private:
     float meterDb = 0.0f;
 };
 
-// Noise Gate screen, like Pro-G's level display: the last few seconds of input (dim) and output
+// Gate screen, like Pro-G's level display: the last few seconds of input (dim) and output
 // (bright) peak level on a 72 dB scale, the Threshold (dashed) and close (dotted) levels, and
 // the live gain reduction. Display only.
 class InCardGateScope final : public juce::Component
 {
 public:
-    InCardGateScope (VoxalistAudioProcessor& proc, int slotIdx)
-        : processor (proc), slotIndex (slotIdx)
+    InCardGateScope (VoxalistAudioProcessor& proc, int slotIdx, std::function<void()> onExpandClicked = {})
+        : processor (proc), slotIndex (slotIdx), onExpand (std::move (onExpandClicked))
     {
-        setInterceptsMouseClicks (false, false);
+        setInterceptsMouseClicks (onExpand != nullptr, false);
     }
 
     void tick() { repaint(); }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (expandIconRect().contains (e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (onExpand && expandIconRect().contains (e.position))
+            onExpand();
+    }
 
     void paint (juce::Graphics& g) override
     {
@@ -822,7 +1265,7 @@ public:
             g.setColour (juce::Colours::white.withAlpha (0.08f));
             g.drawHorizontalLine (juce::roundToInt (yFor (db)), plot.getX(), plot.getRight());
             g.setColour (juce::Colours::white.withAlpha (0.45f));
-            g.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getX() + 2.0f, yFor (db) - 11.0f, 30.0f, 10.0f),
+            g.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getX() + (onExpand ? 20.0f : 2.0f), yFor (db) - 11.0f, 30.0f, 10.0f),
                         juce::Justification::centredLeft, false);
         }
 
@@ -849,11 +1292,14 @@ public:
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
         g.drawText (juce::String (gr, 1) + " dB", juce::Rectangle<float> (plot.getRight() - 64.0f, plot.getY(), 62.0f, 12.0f),
                     juce::Justification::centredRight, false);
+        if (onExpand)
+            drawExpandIcon (g);
     }
 
 private:
     VoxalistAudioProcessor& processor;
     int slotIndex = 0;
+    std::function<void()> onExpand;
 };
 
 // One tall vertical Slate VMR / IK MixBox-style rack module card, equipped with
@@ -904,10 +1350,10 @@ public:
     RackModuleCard (VoxalistAudioProcessor& proc,
                     int index,
                     std::function<void()> onRackMutatedCallback,
-                    std::function<void (int)> onExpandCurveEqCallback)
+                    std::function<void (int)> onExpandCallback)
         : processor (proc), apvts (proc.getApvts()), slotIndex (index),
           onRackMutated (std::move (onRackMutatedCallback)),
-          onExpandCurveEq (std::move (onExpandCurveEqCallback))
+          onExpand (std::move (onExpandCallback))
     {
         grMeter.setInterceptsMouseClicks (false, false);
         signalScreen.setInterceptsMouseClicks (false, false);
@@ -937,9 +1383,8 @@ public:
         veqShapeAttach.reset();
         knobs.clear();
         toggles.clear();
-        geqFaders.clear();
         choicePills.reset();
-        geqRtaScreen.reset();
+        secondPills.reset();
         curveEqScreen.reset();
     }
 
@@ -951,9 +1396,16 @@ public:
 
     void tickCard()
     {
-        if (processor.getSlotType (slotIndex) != displayedType)
+        if (processor.getSlotType (slotIndex) != displayedType
+            || (displayedType == VoxalistRack::ModuleType::neve73 && neve73Voice() != n73Voice)) // EQ 73: each voicing has its own panel
         {
             rebuildModule (true);
+        }
+        else if (fetBlueRevision() != fetBlue) // FET 76 face follows its revision, no rebuild
+        {
+            fetBlue = ! fetBlue;
+            VoxalistColours::applyStripStyle (*this, displayedType, fetBlue);
+            repaint();
         }
 
         if (curveEqScreen != nullptr)
@@ -961,20 +1413,13 @@ public:
             curveEqScreen->tickSpectrum();
             veqSoloButton.setToggleState (processor.getCurveEqSolo (slotIndex) >= 0, juce::dontSendNotification);
         }
-        else if (geqRtaScreen != nullptr)
+        else if (deqScreen != nullptr)
         {
-            geqRtaScreen->tickSpectrum();
+            deqScreen->tick();
         }
         else if (gateScope != nullptr)
         {
             gateScope->tick();
-            if (knobs.size() > 7) // PRE-OPEN only acts while LOOKAHEAD is on
-            {
-                const auto* la = apvts.getRawParameterValue (VoxalistRack::slotParamId (slotIndex, "gateLaOn"));
-                const bool laOn = la != nullptr && la->load (std::memory_order_relaxed) >= 0.5f;
-                knobs[7]->setEnabled (laOn);
-                knobs[7]->setAlpha (laOn ? 1.0f : 0.35f);
-            }
         }
         else if (grMeter.isVisible())
         {
@@ -984,20 +1429,15 @@ public:
         {
             signalScreen.tickMeter (processor.getRackEngine().getSlotMeterDb (slotIndex));
         }
-
-        // Tape's option switch is the A800's CCIR record EQ on Studio and the 244's dbx on Cassette.
-        if (displayedType == VoxalistRack::ModuleType::tape && ! toggles.empty()
-            && toggles.front()->button.getButtonText() != tapeOptionLabel())
-        {
-            toggles.front()->button.setButtonText (tapeOptionLabel());
-        }
+        for (auto& f : faders)
+            if (f->meterIndex >= 0)
+                f->setMeterDb (processor.getRackEngine().getSlotFaderMeterDb (slotIndex, f->meterIndex));
+        if (targetFader != nullptr)
+            targetFader->setMeterDb (processor.getRackEngine().getSlotFaderMeterDb (slotIndex, targetFader->meterIndex));
+        if (rideRange != nullptr)
+            rideRange->setRide (processor.getRackEngine().getSlotFaderMeterDb (slotIndex, 1));
     }
 
-    const char* tapeOptionLabel() const
-    {
-        const auto* type = apvts.getRawParameterValue (VoxalistRack::slotParamId (slotIndex, "tapeType"));
-        return type != nullptr && type->load (std::memory_order_relaxed) >= 0.5f ? "DBX" : "CCIR";
-    }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint (0, 0, getWidth(), stripHeaderHeight + 2); }
     void mouseExit (const juce::MouseEvent&) override  { repaint (0, 0, getWidth(), stripHeaderHeight + 2); }
@@ -1027,6 +1467,7 @@ public:
         if (! dragging && e.getDistanceFromDragStart() > 4)
         {
             dragging = true;
+            beginDragAutoRepeat (30); // keeps the rack scrolling while the card is held at its edge
             if (onDragStart) onDragStart (e.getMouseDownScreenPosition().x);
         }
         if (dragging && onDragMove)
@@ -1076,7 +1517,7 @@ public:
         // Hover 'x' in top-right of module header removes module.
         if (clearHitArea().contains (e.getPosition()))
         {
-            processor.clearSlot (slotIndex);
+            processor.removeSlot (slotIndex);
             if (onRackMutated) onRackMutated();
         }
     }
@@ -1095,7 +1536,7 @@ public:
         }
 
         // Bold flat faceplate.
-        g.setColour (VoxalistColours::stripStyleFor (displayedType).face);
+        g.setColour (VoxalistColours::faceOf (*this));
         g.fillRect (b);
 
         // Subtle matte header divider.
@@ -1122,28 +1563,7 @@ public:
             g.drawLine (cx + 3.5f, cy - 3.5f, cx - 3.5f, cy + 3.5f, 1.3f);
         }
 
-        // 10-Band GEQ 0 dB center detent line + frequency labels across the 2x-wide 10-fader bank.
-        if (displayedType == VoxalistRack::ModuleType::graphicEq && geqFaders.size() == 10)
-        {
-            const auto firstB = geqFaders.front()->slider.getBounds();
-            const auto lastB = geqFaders.back()->slider.getBounds();
-            g.setColour (VoxalistColours::inkOf (*this).withAlpha (0.20f));
-            g.drawHorizontalLine (firstB.getCentreY(), (float) firstB.getX() + 4.0f, (float) lastB.getRight() - 4.0f);
-
-            static constexpr std::array<const char*, 10> labels {{
-                "50", "100", "200", "350", "700", "1.4k", "2.8k", "5k", "8k", "14k"
-            }};
-            g.setColour (VoxalistColours::inkOf (*this));
-            g.setFont (juce::FontOptions (8.8f, juce::Font::bold));
-            for (size_t i = 0; i < 10; ++i)
-            {
-                const auto sb = geqFaders[i]->slider.getBounds();
-                g.drawText (labels[i], sb.getX() - 2, sb.getY() - 13, sb.getWidth() + 4, 12,
-                            juce::Justification::centred, false);
-            }
-        }
-
-        // Curve EQ selected-band knob labels.
+        // EQ selected-band knob labels.
         if (displayedType == VoxalistRack::ModuleType::visualEq)
         {
             g.setColour (VoxalistColours::inkOf (*this));
@@ -1157,6 +1577,16 @@ public:
             drawAbove (veqGainKnob, "GAIN");
             drawAbove (veqQKnob, "Q");
             drawAbove (veqOutKnob, "OUT");
+        }
+        else if (displayedType == VoxalistRack::ModuleType::dynamicEq)
+        {
+            g.setColour (VoxalistColours::inkOf (*this));
+            g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+            static constexpr std::array<const char*, 4> titles { "FREQ", "Q", "THRESH", "RANGE" };
+            for (size_t k = 0; k < deqKnobs.size(); ++k)
+                if (deqKnobs[k].isVisible())
+                    g.drawText (titles[k], deqKnobs[k].getX(), deqKnobs[k].getY() - 12, deqKnobs[k].getWidth(), 12,
+                                juce::Justification::centred, false);
         }
 
         if (! powerLed.getToggleState())
@@ -1180,7 +1610,7 @@ public:
 
         auto content = b.withTrimmedTop (stripHeaderHeight + 4).reduced (5, 7);
 
-        // --- Curve EQ 2x-wide vertical rack card layout ---
+        // --- EQ 2x-wide vertical rack card layout ---
         if (displayedType == VoxalistRack::ModuleType::visualEq && curveEqScreen != nullptr)
         {
             const int screenH = juce::jlimit (170, juce::jmax (170, content.getHeight() - 196),
@@ -1215,39 +1645,54 @@ public:
             return;
         }
 
-        // --- 10-Band GEQ 2x-wide vertical rack card layout (with live 10-band RTA screen!) ---
-        if (displayedType == VoxalistRack::ModuleType::graphicEq)
+        // --- Dynamic EQ: EQ-style screen, band tabs, the selected band's four knobs ---
+        if (displayedType == VoxalistRack::ModuleType::dynamicEq && deqScreen != nullptr)
         {
-            if (geqRtaScreen != nullptr)
+            const int screenH = juce::jlimit (150, juce::jmax (150, content.getHeight() - 150),
+                                              juce::roundToInt ((float) content.getHeight() * 0.55f));
+            deqScreen->setBounds (content.removeFromTop (screenH).reduced (3, 0));
+            content.removeFromTop (9);
+            auto tabRow = content.removeFromTop (24).reduced (3, 0);
+            const int tw = (tabRow.getWidth() - 8) / 3;
+            for (int i = 0; i < 3; ++i)
+                deqBandTabs[(size_t) i]->setBounds (tabRow.getX() + i * (tw + 4), tabRow.getY(), tw, 22);
+            content.removeFromTop (21); // room for the knob titles
+            const int kw = content.getWidth() / 4;
+            const int knobH = juce::jmin (juce::jmin (70, kw) + 14, content.getHeight());
+            const int knobY = content.getY() + juce::jmax (0, (content.getHeight() - knobH) / 2);
+            for (int k = 0; k < 4; ++k)
+                deqKnobs[(size_t) k].setBounds (content.getX() + k * kw, knobY, k == 3 ? content.getRight() - (content.getX() + kw * 3) : kw, knobH);
+            return;
+        }
+
+        if (! faderRow.empty()) // fader cards (Dynamix, Rebirth, Rider): Target, Slow / Fast, the knobs, then the faders
+        {
+            if (targetFader != nullptr)
             {
-                geqRtaScreen->setBounds (content.removeFromTop (68).reduced (3, 0));
+                targetFader->setBounds (content.removeFromTop (30).reduced (3, 0));
+                content.removeFromTop (6);
+            }
+            if (choicePills != nullptr)
+            {
+                choicePills->setBounds (content.removeFromTop (21).reduced (3, 0));
                 content.removeFromTop (8);
             }
-            if (! toggles.empty())
+            if (! knobs.empty())
             {
-                auto topBar = content.removeFromTop (22);
-                toggles[0]->button.setBounds (topBar.withSizeKeepingCentre (juce::jmin (116, topBar.getWidth()), 20));
-                content.removeFromTop (15);
+                auto kRow = content.removeFromTop (72);
+                const int kw = kRow.getWidth() / (int) knobs.size();
+                for (size_t k = 0; k < knobs.size(); ++k)
+                    knobs[k]->setBounds (kRow.getX() + (int) k * kw, kRow.getY(), kw, kRow.getHeight());
+                content.removeFromTop (3);
             }
-            auto bottomKnobs = content.removeFromBottom (104);
-            content.removeFromBottom (6);
-
-            if (geqFaders.size() == 10)
+            float total = 0.0f;
+            for (const auto& c : faderRow) total += c.weight;
+            float x = (float) content.getX();
+            for (const auto& c : faderRow)
             {
-                const int fw = content.getWidth() / 10;
-                const int startX = content.getCentreX() - (fw * 10) / 2;
-                for (int i = 0; i < 10; ++i)
-                {
-                    geqFaders[(size_t) i]->slider.setBounds (startX + i * fw, content.getY(), fw, content.getHeight());
-                }
-            }
-            if (knobs.size() == 3)
-            {
-                const int kw = bottomKnobs.getWidth() / 3;
-                for (int i = 0; i < 3; ++i)
-                {
-                    knobs[(size_t) i]->setBounds (bottomKnobs.getX() + i * kw, bottomKnobs.getY(), kw, bottomKnobs.getHeight());
-                }
+                const float w = (float) content.getWidth() * c.weight / total;
+                c.cell->setBounds (juce::roundToInt (x), content.getY(), juce::roundToInt (x + w) - juce::roundToInt (x), content.getHeight());
+                x += w;
             }
             return;
         }
@@ -1258,11 +1703,11 @@ public:
         {
             const int knobCols = content.getWidth() >= 250 ? 4 : 2;
             const int knobRows = ((int) knobs.size() + knobCols - 1) / knobCols;
-            const int below = (choicePills != nullptr ? 29 : 0) + (toggles.empty() ? 0 : 31) + knobRows * 87 + 10;
+            const int below = (choicePills != nullptr ? 29 : 0) + (secondPills != nullptr ? 31 : 0) + (toggles.empty() ? 0 : 31) + knobRows * 87 + 10;
             const auto screenHeight = [&] (int preferred) { return juce::jlimit (64, preferred, content.getHeight() - below); };
             if (gateScope != nullptr)
             {
-                gateScope->setBounds (content.removeFromTop (screenHeight (124)).reduced (3, 0));
+                gateScope->setBounds (content.removeFromTop (screenHeight (180)).reduced (3, 0));
                 content.removeFromTop (10);
             }
             else if (grMeter.isVisible())
@@ -1281,6 +1726,12 @@ public:
         {
             choicePills->setBounds (content.removeFromTop (21).reduced (3, 0));
             content.removeFromTop (8);
+        }
+
+        if (secondPills != nullptr)
+        {
+            secondPills->setBounds (content.removeFromTop (21).reduced (3, 0));
+            content.removeFromTop (10);
         }
 
         if (! toggles.empty())
@@ -1328,7 +1779,11 @@ private:
                 if (safe == nullptr || res <= 0) return;
                 if (res >= 10 && res < 30)
                 {
-                    safe->processor.setSlotModuleType (safe->slotIndex, static_cast<VoxalistRack::ModuleType> (res - 10));
+                    const auto type = static_cast<VoxalistRack::ModuleType> (res - 10);
+                    if (safe->displayedType == VoxalistRack::ModuleType::empty)
+                        safe->processor.insertSlot (VoxalistRack::numSlots, type); // the add card appends to the chain
+                    else
+                        safe->processor.setSlotModuleType (safe->slotIndex, type);
                     safe->rebuildModule (true);
                 }
                 else if (res == 101)
@@ -1351,6 +1806,26 @@ private:
         s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         s.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         addAndMakeVisible (s);
+    }
+
+    void selectDynamicEqBand (int band)
+    {
+        selectedDeqBand = juce::jlimit (0, 2, band);
+        const juce::Colour col (InCardDynamicEqScreen::bandColours[(size_t) selectedDeqBand]);
+        if (deqScreen != nullptr) deqScreen->setSelectedBand (selectedDeqBand);
+        for (int i = 0; i < 3; ++i)
+            if (deqBandTabs[(size_t) i] != nullptr)
+                deqBandTabs[(size_t) i]->setToggleState (i == selectedDeqBand, juce::dontSendNotification);
+        static constexpr std::array<const char*, 4> suffixes { "F", "Q", "T", "R" };
+        for (size_t k = 0; k < deqKnobs.size(); ++k)
+        {
+            deqAttach[k].reset();
+            deqKnobs[k].setColour (juce::Slider::rotarySliderFillColourId, k == 2 ? VoxalistColours::textCream : col);
+            deqAttach[k] = attachControlWithReset (apvts, VoxalistRack::slotParamId (slotIndex,
+                               ("deqB" + juce::String (selectedDeqBand + 1) + suffixes[k]).toRawUTF8()), deqKnobs[k]);
+        }
+        resized();
+        repaint();
     }
 
     void selectCurveEqBand (int nodeIdx)
@@ -1415,17 +1890,24 @@ private:
         displayedType = newType;
         powerAttach.reset();
         curveEqScreen.reset();
-        geqRtaScreen.reset();
         gateScope.reset();
         choicePills.reset();
+        secondPills.reset();
         knobs.clear();
+        faderRow.clear();
+        faders.clear();
+        targetFader.reset();
+        rideRange.reset();
         toggles.clear();
-        geqFaders.clear();
         for (auto& t : veqBandTabs) t.reset();
         veqFreqAttach.reset(); veqGainAttach.reset(); veqQAttach.reset(); veqOutAttach.reset(); veqShapeAttach.reset();
         veqFreqKnob.setVisible (false); veqGainKnob.setVisible (false);
         veqQKnob.setVisible (false); veqOutKnob.setVisible (false); veqShapeToggle.setVisible (false);
         veqSoloButton.setVisible (false);
+        deqScreen.reset();
+        for (auto& t : deqBandTabs) t.reset();
+        for (auto& a : deqAttach) a.reset();
+        for (auto& k : deqKnobs) k.setVisible (false);
 
         grMeter.setVisible (false);
         signalScreen.setVisible (false);
@@ -1437,7 +1919,8 @@ private:
         powerLed.setVisible (! isEmpty);
         setWantsKeyboardFocus (! isEmpty); // Left/Right arrows move a focused card
 
-        VoxalistColours::applyStripStyle (*this, displayedType);
+        fetBlue = fetBlueRevision();
+        VoxalistColours::applyStripStyle (*this, displayedType, fetBlue);
         const auto accent = VoxalistColours::accentFor (displayedType);
         if (! isEmpty)
         {
@@ -1445,15 +1928,25 @@ private:
                 apvts, VoxalistRack::slotParamId (slotIndex, "on"), powerLed);
         }
 
-        const auto addKnob = [&] (const char* suffix, const char* label)
+        const auto addKnob = [&] (const juce::String& suffix, const juce::String& label)
         {
-            auto k = std::make_unique<RackKnobCell> (apvts, VoxalistRack::slotParamId (slotIndex, suffix), label,
+            auto k = std::make_unique<RackKnobCell> (apvts, VoxalistRack::slotParamId (slotIndex, suffix.toRawUTF8()), label,
                                                     VoxalistColours::inkOf (*this));
             addAndMakeVisible (*k);
             knobs.push_back (std::move (k));
         };
 
-        const auto addToggle = [&] (const char* suffix, const char* label, juce::Colour col)
+        // A fader column; meterIndex = the slot meter its slot shows (-1 none), weight = its share of the row.
+        const auto addFader = [&] (const char* suffix, const char* label, const FaderSlider::Style& style, int meterIndex, float weight = 1.0f)
+        {
+            auto f = std::make_unique<RackFaderCell> (apvts, VoxalistRack::slotParamId (slotIndex, suffix), label, style, true, meterIndex);
+            addAndMakeVisible (*f);
+            faderRow.push_back ({ f.get(), weight });
+            faders.push_back (std::move (f));
+        };
+        namespace VF = VoxalistFaders;
+
+        const auto addToggle = [&] (const char* suffix, const juce::String& label, juce::Colour col)
         {
             auto t = std::make_unique<AttachedToggle> (apvts, VoxalistRack::slotParamId (slotIndex, suffix), label, col);
             addAndMakeVisible (t->button);
@@ -1471,7 +1964,7 @@ private:
                 curveEqScreen = std::make_unique<InCardCurveEqScreen> (
                     processor, slotIndex,
                     [this] (int bIdx) { selectCurveEqBand (bIdx); },
-                    [this] { if (onExpandCurveEq) onExpandCurveEq (slotIndex); });
+                    [this] { if (onExpand) onExpand (slotIndex); });
                 addAndMakeVisible (*curveEqScreen);
 
                 for (int i = 0; i < CurveEq::numNodes; ++i)
@@ -1498,21 +1991,23 @@ private:
                 break;
             }
 
-            case MT::graphicEq:
-                geqRtaScreen = std::make_unique<InCardGeqRtaScreen> (processor, slotIndex);
-                addAndMakeVisible (*geqRtaScreen);
-                addToggle ("geqPropQ", "PROP Q", accent);
-                for (int b = 0; b < 10; ++b)
+            case MT::dynamicEq:
+            {
+                deqScreen = std::make_unique<InCardDynamicEqScreen> (processor, slotIndex, [this] (int b) { selectDynamicEqBand (b); });
+                addAndMakeVisible (*deqScreen);
+                for (int i = 0; i < 3; ++i)
                 {
-                    const auto suffix = "geqB" + juce::String (b);
-                    auto f = std::make_unique<AttachedFader> (apvts, VoxalistRack::slotParamId (slotIndex, suffix.toRawUTF8()), accent);
-                    addAndMakeVisible (f->slider);
-                    geqFaders.push_back (std::move (f));
+                    auto tab = std::make_unique<RackToggleButton> (juce::String (i + 1), juce::Colour (InCardDynamicEqScreen::bandColours[(size_t) i]));
+                    tab->setClickingTogglesState (false);
+                    tab->onClick = [this, i] { selectDynamicEqBand (i); };
+                    addAndMakeVisible (*tab);
+                    deqBandTabs[(size_t) i] = std::move (tab);
                 }
-                addKnob ("geqHpf", "HPF");
-                addKnob ("geqLpf", "LPF");
-                addKnob ("geqOut", "OUT");
+                for (auto& k : deqKnobs)
+                    setupVeqKnob (k, accent);
+                selectDynamicEqBand (selectedDeqBand);
                 break;
+            }
 
             case MT::toneShaper:
                 signalScreen.configure (processor, slotIndex, displayedType);
@@ -1531,11 +2026,20 @@ private:
             case MT::deEsser:
                 signalScreen.configure (processor, slotIndex, displayedType);
                 signalScreen.setVisible (true);
-                addToggle ("dsBell", "BELL", accent);
+                choicePills = std::make_unique<SegmentedChoicePills> (
+                    apvts, VoxalistRack::slotParamId (slotIndex, "dsMode"),
+                    juce::StringArray { "VOCAL", "ALLROUND" }, accent);
+                addAndMakeVisible (*choicePills);
+                secondPills = std::make_unique<SegmentedChoicePills> (
+                    apvts, VoxalistRack::slotParamId (slotIndex, "dsBand"), juce::StringArray { "WIDE", "SHELF", "BELL" }, accent);
+                addAndMakeVisible (*secondPills);
                 addToggle ("dsListen", "LISTEN", VoxalistColours::compAmber);
-                addKnob ("dsFreq", "FREQ");
-                addKnob ("dsSens", "SENS");
+                addToggle ("dsLaOn", "AHEAD", accent);
+                toggles.back()->button.setTooltip ("Lookahead: 10 ms of latency so the reduction is in place as each \"s\" starts");
+                addKnob ("dsThresh", "THRESH");
                 addKnob ("dsRange", "RANGE");
+                addKnob ("dsHp", "HIGH-PASS");
+                addKnob ("dsLp", "LOW-PASS");
                 break;
 
             case MT::platComp:
@@ -1547,15 +2051,6 @@ private:
                 addKnob ("platAtk", "ATTACK");
                 addKnob ("platRel", "RELEASE");
                 addKnob ("platMakeup", "MAKE UP");
-                break;
-
-            case MT::redVca:
-                grMeter.setVisible (true);
-                addKnob ("redThresh", "THRESH");
-                addKnob ("redRatio", "RATIO");
-                addKnob ("redAtk", "ATTACK");
-                addKnob ("redRel", "RELEASE");
-                addKnob ("redMakeup", "MAKE-UP");
                 break;
 
             case MT::classic160:
@@ -1579,12 +2074,14 @@ private:
                 break;
 
             case MT::blackFet:
-            case MT::silverFet:
                 grMeter.setVisible (true);
                 choicePills = std::make_unique<SegmentedChoicePills> (
                     apvts, VoxalistRack::slotParamId (slotIndex, "fetRatio"),
                     juce::StringArray { "4", "8", "12", "20", "ALL" }, accent);
                 addAndMakeVisible (*choicePills);
+                secondPills = std::make_unique<SegmentedChoicePills> (
+                    apvts, VoxalistRack::slotParamId (slotIndex, "fetRev"), juce::StringArray { "BLUE", "BLACK" }, accent);
+                addAndMakeVisible (*secondPills);
                 addKnob ("fetIn", "INPUT");
                 addKnob ("fetOut", "OUTPUT");
                 addKnob ("fetAtk", "ATTACK");
@@ -1596,15 +2093,44 @@ private:
                 addToggle ("optoLimit", "LIMIT", accent);
                 addKnob ("optoGain", "GAIN");
                 addKnob ("optoPeak", "PEAK RED");
-                addKnob ("optoEmph", "R37");
+                addKnob ("optoEmph", "HI FREQ");
                 break;
 
             case MT::opto3A:
                 grMeter.setVisible (true);
                 addToggle ("optoLimit", "LIMIT", accent);
-                addKnob ("optoGain", "GAIN");
-                addKnob ("optoPeak", "PEAK RED");
-                addKnob ("optoEmph", "HF CONT");
+                addKnob ("o3Gain", "GAIN");
+                addKnob ("o3Peak", "PEAK RED");
+                addKnob ("optoEmph", "HI FREQ");
+                break;
+
+            case MT::dynamix: // Waves MV2: each slot meters its path (Low lift, High reduction, output), the cap carries the value
+                addFader ("dynLow", "LOW", { VF::Cap::valueBox, {}, VF::yellow, 7.0f, false, -1 }, 0);
+                addFader ("dynHigh", "HIGH", { VF::Cap::valueBox, {}, VF::red, 7.0f, true, 1 }, 1);
+                addFader ("dynOut", "OUT", { VF::Cap::valueBox, {}, VF::orange, 7.0f, false, 1 }, 2);
+                break;
+
+            case MT::renVox: // Waves RVox: Gate over the input level, Comp's reduction well, Gain over the output level
+                addFader ("rvGate", "GATE", { VF::Cap::ring, VF::orange, VF::orange, 8.0f }, 0);
+                addFader ("rvComp", "COMP", { VF::Cap::badge, VF::orange, {}, 0.0f, true, 0, false, true }, 1, 1.75f);
+                addFader ("rvGain", "GAIN", { VF::Cap::ring, VF::orange, VF::orange, 8.0f }, 2);
+                break;
+
+            case MT::vocalRider: // Waves Vocal Rider: Target over the level it rides, Range + the live Rider, Output
+                choicePills = std::make_unique<SegmentedChoicePills> (
+                    apvts, VoxalistRack::slotParamId (slotIndex, "vrAttack"),
+                    juce::StringArray { "SLOW", "FAST" }, accent);
+                addAndMakeVisible (*choicePills);
+                targetFader = std::make_unique<RackFaderCell> (apvts, VoxalistRack::slotParamId (slotIndex, "vrTarget"), "TARGET",
+                                                               FaderSlider::Style { VF::Cap::ribbedTab, VF::ribbedLight, VF::yellow, 9.0f }, false, 0);
+                addAndMakeVisible (*targetFader);
+                addKnob ("vrSens", "SENS");
+                addKnob ("vrIdle", "IDLE");
+                addKnob ("vrMusic", "MUSIC");
+                rideRange = std::make_unique<RideRangeCell> (apvts, slotIndex);
+                addAndMakeVisible (*rideRange);
+                faderRow.push_back ({ rideRange.get(), 2.23f });
+                addFader ("vrOut", "OUT", { VF::Cap::ribbed, VF::ribbedDark, {}, 0.0f, false, 1, true }, -1);
                 break;
 
             case MT::saturation:
@@ -1621,93 +2147,132 @@ private:
                 addKnob ("satOut", "OUTPUT");
                 break;
 
+            case MT::pultec: // the EQP-1A panel: dials on top, the frequency switches below them
+                signalScreen.configure (processor, slotIndex, displayedType);
+                signalScreen.setVisible (true);
+                choicePills = std::make_unique<SegmentedChoicePills> (
+                    apvts, VoxalistRack::slotParamId (slotIndex, "eqpVoice"), juce::StringArray { "VINTAGE", "MODERN" }, accent);
+                addAndMakeVisible (*choicePills);
+                addKnob ("eqpLb", "LO BOOST");
+                addKnob ("eqpLa", "LO ATTEN");
+                addKnob ("eqpHb", "HI BOOST");
+                addKnob ("eqpHa", "HI ATTEN");
+                addKnob ("eqpLf", "LO FREQ");
+                addKnob ("eqpBw", "BANDWIDTH");
+                addKnob ("eqpHf", "HI FREQ");
+                addKnob ("eqpAs", "ATTEN SEL");
+                addKnob ("eqpOut", "OUTPUT");
+                break;
+
+            case MT::neve73: // VNTG = IK EQ-73's panel, BTQ = Scheps 73's; the EQ knobs (second row) are shared
+            {
+                signalScreen.configure (processor, slotIndex, displayedType);
+                signalScreen.setVisible (true);
+                n73Voice = neve73Voice();
+                choicePills = std::make_unique<SegmentedChoicePills> (
+                    apvts, VoxalistRack::slotParamId (slotIndex, "n73Voice"), juce::StringArray { "VNTG", "BTQ" }, accent);
+                addAndMakeVisible (*choicePills);
+                const bool vntg = n73Voice == Neve73Module::vntg;
+                size_t inKnob = 0;
+                if (vntg)
+                {
+                    addToggle ("n73Mic", "MIC", VoxalistColours::compAmber);
+                    addToggle ("n73Eq", "EQ", accent);
+                    addToggle ("n73Phase", juce::String::fromUTF8 ("\xc3\x98"), accent);
+                    addToggle ("n73Link", "LINK", accent);
+                    toggles[0]->button.setTooltip ("Mic: the mic input (+3 dB, saturates from much lower levels); off = Line");
+                    toggles[3]->button.setTooltip ("Link I/O: moving Input moves Output the other way");
+                    addKnob ("n73Hpf", "HPF");
+                    inKnob = knobs.size();
+                    addKnob ("n73In", "INPUT");
+                    addKnob ("n73Out", "OUTPUT");
+                    addKnob ("n73Hg", "HIGH 12K");
+                }
+                else
+                {
+                    addToggle ("n73PreOn", "PRE", accent);
+                    addToggle ("n73Drive", "DRIVE", VoxalistColours::compAmber);
+                    addToggle ("n73Hon", "12K", accent);
+                    addToggle ("n73Eq", "EQ", accent);
+                    addToggle ("n73Phase", juce::String::fromUTF8 ("\xc3\x98"), accent);
+                    addToggle ("n73Link", "LINK", accent);
+                    toggles[1]->button.setTooltip ("Drive: line level into the mic amp (mic positions only), heavy distortion");
+                    toggles[5]->button.setTooltip ("Link I/O: moving Input moves Output the other way");
+                    addKnob ("n73Pre", "PREAMP");
+                    addKnob ("n73Hpf", "HPF");
+                    inKnob = knobs.size();
+                    addKnob ("n73In", "INPUT");
+                    addKnob ("n73Out", "OUTPUT");
+                }
+                addKnob ("n73Lf", "LO FREQ");
+                addKnob ("n73Lg", "LO GAIN");
+                addKnob ("n73Mf", vntg ? "PRES FREQ" : "MID FREQ");
+                addKnob ("n73Mg", vntg ? "PRESENCE" : "MID GAIN");
+                if (vntg)
+                {
+                    // IK's presence stops at 7.2 kHz: the knob does too (a 10 kHz setting from BTQ comes back as 7.2).
+                    auto& mf = knobs[knobs.size() - 2]->getSliderForGestures();
+                    mf.setRange (0.0, (double) (Neve73Module::numVntgMids - 1), 1.0);
+                    if (auto* p = apvts.getParameter (VoxalistRack::slotParamId (slotIndex, "n73Mf"));
+                        p != nullptr && p->convertFrom0to1 (p->getValue()) > (float) Neve73Module::numVntgMids - 1.5f)
+                        p->setValueNotifyingHost (p->convertTo0to1 ((float) Neve73Module::numVntgMids - 1));
+                }
+                else
+                {
+                    addKnob ("n73Hg", "HIGH 12K");
+                    // Scheps' gains stop at +-15 (VNTG reaches IK's +-16): so do these knobs; a +-16 from VNTG comes back as +-15.
+                    constexpr auto r = Neve73Module::btqGainRange;
+                    for (auto k : { knobs.size() - 4, knobs.size() - 2, knobs.size() - 1 })
+                        knobs[k]->getSliderForGestures().setRange (-r, r, 0.1);
+                    for (const auto* id : { "n73Lg", "n73Mg", "n73Hg" })
+                        if (auto* p = apvts.getParameter (VoxalistRack::slotParamId (slotIndex, id));
+                            p != nullptr && std::abs (p->convertFrom0to1 (p->getValue())) > (float) r)
+                            p->setValueNotifyingHost (p->convertTo0to1 (juce::jlimit ((float) -r, (float) r, p->convertFrom0to1 (p->getValue()))));
+                    // Drive works on the mic positions only: switching it on moves a line position to -20 M (as Scheps does).
+                    toggles[1]->button.onClick = [this]
+                    {
+                        auto* pre = apvts.getParameter (VoxalistRack::slotParamId (slotIndex, "n73Pre"));
+                        auto* drv = apvts.getRawParameterValue (VoxalistRack::slotParamId (slotIndex, "n73Drive"));
+                        if (pre != nullptr && drv != nullptr && drv->load() >= 0.5f
+                            && pre->convertFrom0to1 (pre->getValue()) < (float) Neve73Module::firstMicStep - 0.5f)
+                            pre->setValueNotifyingHost (pre->convertTo0to1 ((float) Neve73Module::firstMicStep));
+                    };
+                }
+                // Link I/O: a hand on Input moves Output by the opposite amount (Output stops at its range ends).
+                auto& in = knobs[inKnob]->getSliderForGestures();
+                in.onDragStart = [this, &in] { linkLastInput = in.getValue(); linkGesture = isLinked(); if (linkGesture) outParam()->beginChangeGesture(); };
+                in.onValueChange = [this, &in]
+                {
+                    if (! linkGesture || ! in.isMouseButtonDown()) return;
+                    auto* out = outParam();
+                    const auto now = in.getValue();
+                    const auto outDb = out->convertFrom0to1 (out->getValue()) - (float) (now - linkLastInput);
+                    out->setValueNotifyingHost (out->convertTo0to1 (juce::jlimit (-24.0f, 12.0f, outDb)));
+                    linkLastInput = now;
+                };
+                in.onDragEnd = [this] { if (linkGesture) outParam()->endChangeGesture(); linkGesture = false; };
+                break;
+            }
+
             case MT::noiseGate:
-                gateScope = std::make_unique<InCardGateScope> (processor, slotIndex);
+                // The everyday four; the expand icon opens every Pro-G control.
+                gateScope = std::make_unique<InCardGateScope> (processor, slotIndex, [this] { if (onExpand) onExpand (slotIndex); });
                 addAndMakeVisible (*gateScope);
                 choicePills = std::make_unique<SegmentedChoicePills> (
                     apvts, VoxalistRack::slotParamId (slotIndex, "gateStyle"),
                     juce::StringArray { "Classic", "Clean", "Vocal" }, accent);
-                // Knob order matters: tickCard dims knobs[7] (PRE-OPEN) while LOOKAHEAD is off.
                 addAndMakeVisible (*choicePills);
-                addToggle ("gateLaOn", "LOOKAHEAD", accent);
-                addToggle ("gateAudition", "AUDITION", VoxalistColours::compAmber);
                 addKnob ("gateThresh", "THRESH");
-                addKnob ("gateRatio", "RATIO");
                 addKnob ("gateRange", "RANGE");
-                addKnob ("gateKnee", "KNEE");
-                addKnob ("gateAttack", "ATTACK");
                 addKnob ("gateHold", "HOLD");
                 addKnob ("gateRelease", "RELEASE");
-                addKnob ("gateLookahead", "PRE-OPEN");
-                addKnob ("gateScHpf", "SC HPF");
-                addKnob ("gateScLpf", "SC LPF");
-                break;
-
-            case MT::tones:
-                choicePills = std::make_unique<SegmentedChoicePills> (
-                    apvts, VoxalistRack::slotParamId (slotIndex, "tonesModel"),
-                    juce::StringArray { "Smooth", "Focus" }, accent);
-                addAndMakeVisible (*choicePills);
-                addKnob ("tonesLow", "LOW");
-                addKnob ("tonesMid", "MID");
-                addKnob ("tonesHigh", "HIGH");
-                addKnob ("tonesPresence", "PRESENCE");
-                addKnob ("tonesVolume", "VOLUME");
-                break;
-
-            case MT::redface:
-                addToggle ("rfHpfOn", "HPF", accent);
-                addKnob ("rfGain", "GAIN");
-                addKnob ("rfHpfFreq", "HPF FREQ");
-                addKnob ("rfLowFreq", "LOW FREQ");
-                addKnob ("rfLowGain", "LOW");
-                addKnob ("rfMidFreq", "MID FREQ");
-                addKnob ("rfMidGain", "MID");
-                addKnob ("rfHighGain", "HIGH");
-                break;
-
-            case MT::weftline:
-                // 2x card, four columns: band frequencies over band gains, then the strip controls.
-                addKnob ("weftLowFreq", "LF FREQ");
-                addKnob ("weftLmfFreq", "LMF FREQ");
-                addKnob ("weftHmfFreq", "HMF FREQ");
-                addKnob ("weftHighFreq", "HF FREQ");
-                addKnob ("weftLow", "LF");
-                addKnob ("weftLmf", "LMF");
-                addKnob ("weftHmf", "HMF");
-                addKnob ("weftHigh", "HF");
-                addKnob ("weftGain", "DRIVE");
-                addKnob ("weftHpf", "HPF");
-                addKnob ("weftLpf", "LPF");
-                break;
-
-            case MT::desk:
-                choicePills = std::make_unique<SegmentedChoicePills> (
-                    apvts, VoxalistRack::slotParamId (slotIndex, "deskStyle"),
-                    juce::StringArray { "Subtle", "Classic", "Hot" }, accent);
-                addAndMakeVisible (*choicePills);
-                addKnob ("deskAmount", "AMOUNT");
-                break;
-
-            case MT::tape:
-                choicePills = std::make_unique<SegmentedChoicePills> (
-                    apvts, VoxalistRack::slotParamId (slotIndex, "tapeType"),
-                    juce::StringArray { "Studio", "Cassette" }, accent);
-                addAndMakeVisible (*choicePills);
-                addToggle ("tapeOption", tapeOptionLabel(), accent); // CCIR on Studio, DBX on Cassette
-                addKnob ("tapeDrive", "DRIVE");
-                addKnob ("tapeComp", "COMP");
-                addKnob ("tapeTone", "TONE");
-                addKnob ("tapeAge", "AGE");
-                addKnob ("tapeMix", "MIX");
-                addKnob ("tapeVolume", "VOLUME");
                 break;
 
             case MT::count:
                 break;
         }
 
-        // Rack extras shared by all 8 compressors, after the hardware panel's own controls.
+        // Rack extras shared by every compressor, after the hardware panel's own controls.
         if (VoxalistRack::isCompressor (displayedType))
         {
             addKnob ("compMix", "MIX");
@@ -1724,9 +2289,25 @@ private:
     bool dragging = false;
     juce::Rectangle<int> clearHitArea() const { return { getWidth() - 26, (stripHeaderHeight - 24) / 2, 22, 24 }; } // hover 'x'
     std::function<void()> onRackMutated;
-    std::function<void (int)> onExpandCurveEq;
+    std::function<void (int)> onExpand;
 
     VoxalistRack::ModuleType displayedType = VoxalistRack::ModuleType::count;
+    bool fetBlue = false; // FET 76 face shown for the Blue revision
+    int n73Voice = -1;    // EQ 73 voicing the panel was built for
+
+    int neve73Voice() const
+    {
+        const auto* p = apvts.getRawParameterValue (VoxalistRack::slotParamId (slotIndex, "n73Voice"));
+        return p != nullptr && p->load() >= 0.5f ? Neve73Module::btq : Neve73Module::vntg;
+    }
+
+    bool fetBlueRevision() const
+    {
+        if (displayedType != VoxalistRack::ModuleType::blackFet)
+            return false;
+        const auto* p = apvts.getRawParameterValue (VoxalistRack::slotParamId (slotIndex, "fetRev"));
+        return p != nullptr && p->load() < 0.5f; // choice 0 = Blue, 1 = Black
+    }
 
     LedPowerButton powerLed;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> powerAttach;
@@ -1736,8 +2317,12 @@ private:
     VuGrMeter grMeter;
     InCardSignalScreen signalScreen;
     std::unique_ptr<InCardCurveEqScreen> curveEqScreen;
-    std::unique_ptr<InCardGeqRtaScreen> geqRtaScreen;
     std::unique_ptr<InCardGateScope> gateScope;
+    std::unique_ptr<InCardDynamicEqScreen> deqScreen;
+    std::array<std::unique_ptr<RackToggleButton>, 3> deqBandTabs;
+    std::array<juce::Slider, 4> deqKnobs;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 4> deqAttach;
+    int selectedDeqBand = 1;
 
     std::array<std::unique_ptr<RackToggleButton>, CurveEq::numNodes> veqBandTabs;
     juce::Slider veqFreqKnob, veqGainKnob, veqQKnob, veqOutKnob;
@@ -1746,8 +2331,102 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> veqFreqAttach, veqGainAttach, veqQAttach, veqOutAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> veqShapeAttach;
 
-    std::unique_ptr<SegmentedChoicePills> choicePills;
+    std::unique_ptr<SegmentedChoicePills> choicePills, secondPills; // second row: FET 76 revision
+    // EQ 73 Link I/O.
+    double linkLastInput = 0.0;
+    bool linkGesture = false;
+    bool isLinked() const { const auto* p = apvts.getRawParameterValue (VoxalistRack::slotParamId (slotIndex, "n73Link")); return p != nullptr && p->load() >= 0.5f; }
+    juce::RangedAudioParameter* outParam() const { return apvts.getParameter (VoxalistRack::slotParamId (slotIndex, "n73Out")); }
     std::vector<std::unique_ptr<RackKnobCell>> knobs;
+    struct FaderColumn { juce::Component* cell; float weight; };
+    std::vector<std::unique_ptr<RackFaderCell>> faders;  // a row of faders (Dynamix, Rebirth, Rider)
+    std::vector<FaderColumn> faderRow;                   // their left-to-right order and widths (incl. Rider's Range + Rider)
+    std::unique_ptr<RackFaderCell> targetFader;          // Rider's horizontal Target
+    std::unique_ptr<RideRangeCell> rideRange;
     std::vector<std::unique_ptr<AttachedToggle>> toggles;
-    std::vector<std::unique_ptr<AttachedFader>> geqFaders;
+};
+
+// Gate full controls, opened from the card's expand icon (like the expanded EQ):
+// big level display, style, Lookahead / Audition, and all ten Pro-G knobs.
+class GateExpandedPanel final : public juce::Component
+{
+public:
+    GateExpandedPanel (VoxalistAudioProcessor& proc, int slotIdx)
+        : processor (proc), slotIndex (slotIdx), scope (proc, slotIdx)
+    {
+        VoxalistColours::applyStripStyle (*this, VoxalistRack::ModuleType::noiseGate);
+        auto& apvts = processor.getApvts();
+        const auto accent = VoxalistColours::accentFor (VoxalistRack::ModuleType::noiseGate);
+        const auto id = [this] (const char* suffix) { return VoxalistRack::slotParamId (slotIndex, suffix); };
+
+        addAndMakeVisible (scope);
+        style = std::make_unique<SegmentedChoicePills> (apvts, id ("gateStyle"), juce::StringArray { "Classic", "Clean", "Vocal" }, accent);
+        addAndMakeVisible (*style);
+        for (auto [suffix, label, col] : { std::tuple<const char*, const char*, juce::Colour> { "gateLaOn", "LOOKAHEAD", accent },
+                                           { "gateAudition", "AUDITION", VoxalistColours::compAmber } })
+        {
+            toggles.push_back (std::make_unique<AttachedToggle> (apvts, id (suffix), label, col));
+            addAndMakeVisible (toggles.back()->button);
+        }
+        // Knob order matters: tick() dims index 7 (PRE-OPEN) while LOOKAHEAD is off.
+        for (auto [suffix, label] : { std::pair<const char*, const char*> { "gateThresh", "THRESH" }, { "gateRatio", "RATIO" },
+                                      { "gateRange", "RANGE" }, { "gateKnee", "KNEE" }, { "gateScHpf", "SC HPF" },
+                                      { "gateAttack", "ATTACK" }, { "gateHold", "HOLD" }, { "gateLookahead", "PRE-OPEN" },
+                                      { "gateRelease", "RELEASE" }, { "gateScLpf", "SC LPF" } })
+        {
+            knobs.push_back (std::make_unique<RackKnobCell> (apvts, id (suffix), label, VoxalistColours::inkOf (*this)));
+            addAndMakeVisible (*knobs.back());
+        }
+    }
+
+    void tick()
+    {
+        scope.tick();
+        const auto* la = processor.getApvts().getRawParameterValue (VoxalistRack::slotParamId (slotIndex, "gateLaOn"));
+        const bool laOn = la != nullptr && la->load (std::memory_order_relaxed) >= 0.5f;
+        knobs[7]->setEnabled (laOn);
+        knobs[7]->setAlpha (laOn ? 1.0f : 0.35f);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto frame = getLocalBounds().toFloat();
+        g.setColour (VoxalistColours::faceOf (*this));
+        g.fillRect (frame);
+        g.setColour (VoxalistColours::inkOf (*this).withAlpha (0.50f));
+        g.drawRect (frame, 1.2f);
+        g.setColour (VoxalistColours::inkOf (*this));
+        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+        g.drawText ("Gate", 18, 8, 200, 24, juce::Justification::centredLeft, false);
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (16, 12);
+        b.removeFromTop (30);
+        auto knobArea = b.removeFromBottom (juce::jmin (230, b.getHeight() / 2));
+        auto controls = b.removeFromBottom (30);
+        b.removeFromBottom (10);
+        scope.setBounds (b);
+
+        style->setBounds (controls.removeFromLeft (juce::jmin (330, controls.getWidth() / 2)).withSizeKeepingCentre (juce::jmin (330, controls.getWidth() / 2), 24));
+        for (auto it = toggles.rbegin(); it != toggles.rend(); ++it)
+        {
+            (*it)->button.setBounds (controls.removeFromRight (120).withSizeKeepingCentre (112, 24));
+            controls.removeFromRight (8);
+        }
+
+        const int cols = 5, rows = 2;
+        const int colW = knobArea.getWidth() / cols, rowH = knobArea.getHeight() / rows;
+        for (size_t k = 0; k < knobs.size(); ++k)
+            knobs[k]->setBounds (knobArea.getX() + (int) (k % cols) * colW, knobArea.getY() + (int) (k / cols) * rowH, colW, rowH);
+    }
+
+private:
+    VoxalistAudioProcessor& processor;
+    int slotIndex = 0;
+    InCardGateScope scope;
+    std::unique_ptr<SegmentedChoicePills> style;
+    std::vector<std::unique_ptr<AttachedToggle>> toggles;
+    std::vector<std::unique_ptr<RackKnobCell>> knobs;
 };

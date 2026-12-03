@@ -4,10 +4,12 @@ namespace
 {
     int weightForModuleType (VoxalistRack::ModuleType t) noexcept
     {
+        if (t == VoxalistRack::ModuleType::empty)
+            return 0;
         return (t == VoxalistRack::ModuleType::visualEq
-             || t == VoxalistRack::ModuleType::graphicEq
-             || t == VoxalistRack::ModuleType::weftline
-             || t == VoxalistRack::ModuleType::noiseGate) ? 2 : 1;
+             || t == VoxalistRack::ModuleType::dynamicEq
+             || t == VoxalistRack::ModuleType::pultec
+             || t == VoxalistRack::ModuleType::neve73) ? 2 : 1;
     }
 
     // Preset list ids: factory presets 1.., user presets from userIdBase; share actions far above.
@@ -35,9 +37,9 @@ namespace
 
 VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p),
+      gestureCommitter (p.getEditSession()),
       mixKnob (p.getApvts(), "masterMix"),
       scGainKnob (p.getApvts(), "masterScGain", "KEY GAIN", VoxalistColours::compAmber),
-      gestureCommitter (p.getEditSession()),
       masterIoSection (p)
 {
     setLookAndFeel (&lookAndFeel);
@@ -156,6 +158,9 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
     addAndMakeVisible (masterPowerButton);
     masterPowerAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         apvts, "masterPower", masterPowerButton);
+    addAndMakeVisible (masterMuteButton);
+    masterMuteAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        apvts, "masterMute", masterMuteButton);
 
     addAndMakeVisible (mixKnob);
 
@@ -184,24 +189,34 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
 
     addAndMakeVisible (masterIoSection);
 
+    // Background clicks fall through to the editor (they close an expanded EQ/Gate view).
+    rackViewport.setInterceptsMouseClicks (false, true);
+    rackContent.setInterceptsMouseClicks (false, true);
+    rackViewport.setViewedComponent (&rackContent, false);
+    rackViewport.setScrollBarsShown (false, true);
+    rackViewport.setScrollBarThickness (8);
+    rackViewport.getHorizontalScrollBar().setColour (juce::ScrollBar::thumbColourId, VoxalistColours::textCream.withAlpha (0.35f));
+    addAndMakeVisible (rackViewport);
+
     for (int i = 0; i < VoxalistRack::numSlots; ++i)
     {
         auto card = std::make_unique<RackModuleCard> (
             audioProcessor,
             i,
             [this] { refreshAllRackCards (false); },
-            [this] (int slotIdx) { openExpandedCurveEq (slotIdx); });
+            [this] (int slotIdx) { openExpanded (slotIdx); });
 
         // Drag anywhere on a card (except its controls) to slide it along the rack.
         card->onDragStart = [this, i] (int screenX)
         {
-            closeExpandedCurveEq();
+            closeExpanded();
+            dragOrder = filledSlots();
             draggedSlot = i;
-            visualOrder = { 0, 1, 2, 3, 4, 5, 6, 7 };
-            const auto cardGlobalX = rackCards[(size_t) i]->localPointToGlobal (juce::Point<int> { 0, 0 }).x;
-            dragGrabOffset = screenX - cardGlobalX;
-            dragCurrentX = rackCards[(size_t) i]->getX();
-            rackCards[(size_t) i]->toFront (false);
+            auto& dragged = *rackCards[(size_t) i];
+            dragGrabOffset = screenX - dragged.localPointToGlobal (juce::Point<int> { 0, 0 }).x;
+            dragCurrentX = dragged.getX();
+            dragged.toFront (false);
+            layoutRackCards(); // hides the "+" buttons
         };
 
         card->onDragMove = [this, i] (int screenX)
@@ -210,49 +225,23 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
             {
                 return;
             }
-            const auto rackArea = getRackArea();
-            const int cardW = rackCards[(size_t) i]->getWidth();
-            const int localX = getLocalPoint (nullptr, juce::Point<int> { screenX, 0 }).x - dragGrabOffset;
-            dragCurrentX = juce::jlimit (rackArea.getX(), rackArea.getRight() - cardW, localX);
+            auto& dragged = *rackCards[(size_t) i];
+            const int localX = rackContent.getLocalPoint (nullptr, juce::Point<int> { screenX, 0 }).x - dragGrabOffset;
+            dragCurrentX = juce::jlimit (rackLeadIn, juce::jmax (rackLeadIn, rackContent.getWidth() - dragged.getWidth()), localX);
 
-            // Check neighbor midpoint crossings with natural geometric hysteresis for 1x & 2x cards.
-            int totalW = 0;
-            for (int pos = 0; pos < VoxalistRack::numSlots; ++pos)
+            // Swap with a neighbour once the dragged card passes its midpoint.
+            const auto it = std::find (dragOrder.begin(), dragOrder.end(), i);
+            if (it != dragOrder.end())
             {
-                totalW += weightForModuleType (audioProcessor.getSlotType (visualOrder[(size_t) pos]));
+                if (it != dragOrder.begin() && dragCurrentX < rackCards[(size_t) *(it - 1)]->getBounds().getCentreX())
+                    std::iter_swap (it, it - 1);
+                else if (it + 1 != dragOrder.end()
+                         && dragCurrentX + dragged.getWidth() > rackCards[(size_t) *(it + 1)]->getBounds().getCentreX())
+                    std::iter_swap (it, it + 1);
             }
-            const int gap = 6;
-            const int usableW = juce::jmax (200, rackArea.getWidth() - gap * (VoxalistRack::numSlots - 1));
-
-            std::array<int, VoxalistRack::numSlots> x0s {}, x1s {};
-            int cum = 0, curPos = -1;
-            for (int pos = 0; pos < VoxalistRack::numSlots; ++pos)
-            {
-                const int orig = visualOrder[(size_t) pos];
-                if (orig == draggedSlot) curPos = pos;
-                x0s[(size_t) pos] = rackArea.getX() + juce::roundToInt ((double) usableW * cum / totalW) + pos * gap;
-                cum += weightForModuleType (audioProcessor.getSlotType (orig));
-                x1s[(size_t) pos] = rackArea.getX() + juce::roundToInt ((double) usableW * cum / totalW) + pos * gap;
-            }
-
-            if (curPos > 0)
-            {
-                const int leftMid = (x0s[(size_t) (curPos - 1)] + x1s[(size_t) (curPos - 1)]) / 2;
-                if (dragCurrentX < leftMid)
-                {
-                    std::swap (visualOrder[(size_t) curPos], visualOrder[(size_t) (curPos - 1)]);
-                }
-            }
-            if (curPos >= 0 && curPos + 1 < VoxalistRack::numSlots)
-            {
-                const int rightMid = (x0s[(size_t) (curPos + 1)] + x1s[(size_t) (curPos + 1)]) / 2;
-                if (dragCurrentX + cardW > rightMid)
-                {
-                    std::swap (visualOrder[(size_t) curPos], visualOrder[(size_t) (curPos + 1)]);
-                }
-            }
-
             layoutRackCards();
+            const auto inView = rackViewport.getLocalPoint (nullptr, juce::Point<int> { screenX, 0 });
+            rackViewport.autoScroll (inView.x, rackViewport.getHeight() / 2, 48, 18);
         };
 
         card->onDragEnd = [this, i]
@@ -261,53 +250,60 @@ VoxalistAudioProcessorEditor::VoxalistAudioProcessorEditor (VoxalistAudioProcess
             {
                 return;
             }
-            int targetPos = i;
-            for (int pos = 0; pos < VoxalistRack::numSlots; ++pos)
-            {
-                if (visualOrder[(size_t) pos] == i)
-                {
-                    targetPos = pos;
-                    break;
-                }
-            }
             draggedSlot = -1;
-            visualOrder = { 0, 1, 2, 3, 4, 5, 6, 7 };
-
-            if (targetPos != i)
-            {
-                audioProcessor.moveSlotInRack (i, targetPos);
-                refreshAllRackCards (false);
-            }
+            const auto chain = std::move (dragOrder);
+            dragOrder.clear();
+            if (chain != filledSlots())
+                reorderRack (chain);
             else
-            {
                 layoutRackCards();
-            }
         };
 
         card->onStepMove = [this, i] (int delta)
         {
-            const int dst = juce::jlimit (0, VoxalistRack::numSlots - 1, i + delta);
-            if (dst != i)
+            auto chain = filledSlots();
+            const auto it = std::find (chain.begin(), chain.end(), i);
+            const int dst = (int) (it - chain.begin()) + delta;
+            if (it == chain.end() || dst < 0 || dst >= (int) chain.size())
             {
-                audioProcessor.moveSlotInRack (i, dst);
-                refreshAllRackCards (false);
-                if (rackCards[(size_t) dst] != nullptr)
-                {
-                    rackCards[(size_t) dst]->grabKeyboardFocus();
-                }
+                return;
             }
+            std::iter_swap (it, chain.begin() + dst);
+            reorderRack (chain); // the chain is packed from slot 0 afterwards
+            rackCards[(size_t) dst]->grabKeyboardFocus();
         };
 
-        addAndMakeVisible (*card);
+        rackContent.addChildComponent (*card);
         rackCards[(size_t) i] = std::move (card);
     }
 
-    closeExpandedEqButton.onClick = [this] { closeExpandedCurveEq(); };
+    for (int k = 0; k < VoxalistRack::numSlots; ++k)
+    {
+        auto& insert = insertButtons[(size_t) k];
+        insert.onClick = [this, k]
+        {
+            VoxalistMenus::showCategorisedModuleMenu (insertButtons[(size_t) k], VoxalistRack::ModuleType::empty,
+                [safe = juce::Component::SafePointer<VoxalistAudioProcessorEditor> (this), k] (int res)
+                {
+                    if (safe == nullptr)
+                        return;
+                    safe->insertButtons[(size_t) k].repaint(); // drop the "+" shown while the menu was open
+                    if (res >= 10 && res < 30)
+                    {
+                        safe->audioProcessor.insertSlot (k, static_cast<VoxalistRack::ModuleType> (res - 10));
+                        safe->refreshAllRackCards (false);
+                    }
+                });
+        };
+        rackContent.addChildComponent (insert);
+    }
+
+    closeExpandedEqButton.onClick = [this] { closeExpanded(); };
     addChildComponent (closeExpandedEqButton);
 
     setResizable (true, true);
     // Opens at its shortest: 628 px is the least height at which every module card keeps
-    // full-size (>= 48 px) knobs, Plat Comp's 8 knobs + AUTO being the tallest.
+    // full-size (>= 48 px) knobs, Comp's 8 knobs + AUTO being the tallest.
     setResizeLimits (1280, 628, 2240, 1044);
     setSize (1620, 628);
 
@@ -320,21 +316,22 @@ VoxalistAudioProcessorEditor::~VoxalistAudioProcessorEditor()
     removeMouseListener (&gestureCommitter);
     audioProcessor.clearCurveEqSolos(); // closing the window must not leave a band soloed
     expandedCurveEq.reset();
+    expandedGate.reset();
     for (auto& card : rackCards)
     {
         card.reset();
     }
     masterPowerAttach.reset();
+    masterMuteAttach.reset();
     oversamplingPills.reset();
     setLookAndFeel (nullptr);
 }
 
 void VoxalistAudioProcessorEditor::refreshAllRackCards (bool forceRebuild)
 {
-    if (expandedEqSlot >= 0
-        && audioProcessor.getSlotType (expandedEqSlot) != VoxalistRack::ModuleType::visualEq)
+    if (expandedSlot >= 0 && audioProcessor.getSlotType (expandedSlot) != expandedType)
     {
-        closeExpandedCurveEq();
+        closeExpanded();
     }
 
     for (auto& card : rackCards)
@@ -349,21 +346,28 @@ void VoxalistAudioProcessorEditor::refreshAllRackCards (bool forceRebuild)
     repaint();
 }
 
-void VoxalistAudioProcessorEditor::openExpandedCurveEq (int slotIndex)
+void VoxalistAudioProcessorEditor::openExpanded (int slotIndex)
 {
     if (slotIndex < 0 || slotIndex >= VoxalistRack::numSlots)
     {
         return;
     }
-    if (audioProcessor.getSlotType (slotIndex) != VoxalistRack::ModuleType::visualEq)
+    const auto type = audioProcessor.getSlotType (slotIndex);
+    if (type != VoxalistRack::ModuleType::visualEq && type != VoxalistRack::ModuleType::noiseGate)
     {
         return;
     }
 
-    expandedEqSlot = slotIndex;
-    expandedCurveEq = std::make_unique<VisualEQEditor> (audioProcessor, slotIndex);
-    addAndMakeVisible (*expandedCurveEq);
-    expandedCurveEq->toFront (false);
+    closeExpanded();
+    expandedSlot = slotIndex;
+    expandedType = type;
+    juce::Component* panel = nullptr;
+    if (type == VoxalistRack::ModuleType::visualEq)
+        panel = (expandedCurveEq = std::make_unique<VisualEQEditor> (audioProcessor, slotIndex)).get();
+    else
+        panel = (expandedGate = std::make_unique<GateExpandedPanel> (audioProcessor, slotIndex)).get();
+    addAndMakeVisible (*panel);
+    panel->toFront (false);
 
     closeExpandedEqButton.setVisible (true);
     closeExpandedEqButton.toFront (false);
@@ -372,15 +376,16 @@ void VoxalistAudioProcessorEditor::openExpandedCurveEq (int slotIndex)
     repaint();
 }
 
-void VoxalistAudioProcessorEditor::closeExpandedCurveEq()
+void VoxalistAudioProcessorEditor::closeExpanded()
 {
-    if (expandedCurveEq == nullptr && expandedEqSlot < 0)
+    if (expandedCurveEq == nullptr && expandedGate == nullptr && expandedSlot < 0)
     {
         return;
     }
 
     expandedCurveEq.reset();
-    expandedEqSlot = -1;
+    expandedGate.reset();
+    expandedSlot = -1;
     closeExpandedEqButton.setVisible (false);
     refreshAllRackCards (false);
     repaint();
@@ -388,16 +393,17 @@ void VoxalistAudioProcessorEditor::closeExpandedCurveEq()
 
 void VoxalistAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
-    if (expandedCurveEq != nullptr && ! expandedCurveEq->getBounds().contains (e.getPosition()))
+    const juce::Component* panel = expandedCurveEq != nullptr ? static_cast<juce::Component*> (expandedCurveEq.get()) : expandedGate.get();
+    if (panel != nullptr && ! panel->getBounds().contains (e.getPosition()))
     {
-        closeExpandedCurveEq();
+        closeExpanded();
     }
 }
 
 // A/B or undo replaced the tone: rebuild cards for any module-type change.
 void VoxalistAudioProcessorEditor::afterEditRestore()
 {
-    closeExpandedCurveEq();
+    closeExpanded();
     refreshAllRackCards (false);
 }
 
@@ -415,7 +421,7 @@ bool VoxalistAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 
 void VoxalistAudioProcessorEditor::afterPresetLoad()
 {
-    closeExpandedCurveEq();
+    closeExpanded();
     refreshAllRackCards (true);
     refreshPresetList();
 }
@@ -659,17 +665,17 @@ void VoxalistAudioProcessorEditor::timerCallback()
         layoutRackCards();
     }
 
-    if (expandedCurveEq != nullptr)
+    if (expandedSlot >= 0 && audioProcessor.getSlotType (expandedSlot) != expandedType)
     {
-        if (expandedEqSlot < 0
-            || audioProcessor.getSlotType (expandedEqSlot) != VoxalistRack::ModuleType::visualEq)
-        {
-            closeExpandedCurveEq();
-        }
-        else
-        {
-            expandedCurveEq->tickSpectrum();
-        }
+        closeExpanded();
+    }
+    else if (expandedCurveEq != nullptr)
+    {
+        expandedCurveEq->tickSpectrum();
+    }
+    else if (expandedGate != nullptr)
+    {
+        expandedGate->tick();
     }
 }
 
@@ -730,9 +736,9 @@ void VoxalistAudioProcessorEditor::paintSidechainStatus (juce::Graphics& g)
     g.setColour (ext && connected ? VoxalistColours::compAmber : VoxalistColours::textMuted.withAlpha (0.35f));
     g.fillRect (track.withWidth (track.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f)));
 
-    const auto text = ! ext       ? juce::String ("INT: each Noise Gate and compressor listens to its own input")
+    const auto text = ! ext       ? juce::String ("INT: each Gate and compressor listens to its own input")
                     : ! connected ? juce::String ("EXT: no sidechain input. Route a key to Voxalist's sidechain in your DAW")
-                                  : juce::String ("EXT: the key drives every Noise Gate and compressor");
+                                  : juce::String ("EXT: the key drives every Gate and compressor");
     g.setColour (ext && ! connected ? VoxalistColours::compAmber : VoxalistColours::textMuted);
     g.setFont (juce::FontOptions (11.5f));
     g.drawText (text, scStatusBounds, juce::Justification::centredLeft, true);
@@ -752,47 +758,70 @@ juce::Rectangle<int> VoxalistAudioProcessorEditor::getRackArea() const noexcept
     return mainArea.withRight (ioArea.getX() - 8);
 }
 
+std::vector<int> VoxalistAudioProcessorEditor::filledSlots() const
+{
+    std::vector<int> chain;
+    for (int s = 0; s < VoxalistRack::numSlots; ++s)
+        if (audioProcessor.getSlotType (s) != VoxalistRack::ModuleType::empty)
+            chain.push_back (s);
+    return chain;
+}
+
+void VoxalistAudioProcessorEditor::reorderRack (const std::vector<int>& chain)
+{
+    VoxalistAudioProcessor::SlotOrder order {};
+    size_t n = 0;
+    for (auto s : chain)
+        order[n++] = s;
+    for (int s = 0; s < VoxalistRack::numSlots; ++s)
+        if (std::find (chain.begin(), chain.end(), s) == chain.end())
+            order[n++] = s;
+    audioProcessor.applySlotOrder (order);
+    refreshAllRackCards (false);
+}
+
 void VoxalistAudioProcessorEditor::layoutRackCards()
 {
-    const auto rackArea = getRackArea();
-    const auto& order = (draggedSlot >= 0) ? visualOrder : std::array<int, VoxalistRack::numSlots> { 0, 1, 2, 3, 4, 5, 6, 7 };
+    const int height = getRackArea().getHeight();
+    const int viewW = rackViewport.getWidth();
+    // Nine 1x cards fill the view; a longer chain scrolls.
+    const int unit = juce::jmax (80, (viewW - rackLeadIn - 8 * rackSeam) / 9);
+    const auto chain = draggedSlot >= 0 ? dragOrder : filledSlots();
+    const bool hasRoom = (int) chain.size() < VoxalistRack::numSlots;
 
-    int totalWeight = 0;
-    for (int i = 0; i < VoxalistRack::numSlots; ++i)
+    std::array<bool, VoxalistRack::numSlots> shown {};
+    for (int s = 0; s < VoxalistRack::numSlots; ++s)
+        cachedSlotWeights[(size_t) s] = weightForModuleType (audioProcessor.getSlotType (s));
+
+    int x = rackLeadIn;
+    for (size_t k = 0; k < chain.size(); ++k)
     {
-        cachedSlotWeights[(size_t) i] = weightForModuleType (audioProcessor.getSlotType (i));
-        totalWeight += cachedSlotWeights[(size_t) i];
+        const int slot = chain[k];
+        const int w = unit * juce::jmax (1, cachedSlotWeights[(size_t) slot]);
+        rackCards[(size_t) slot]->setBounds (slot == draggedSlot ? dragCurrentX : x, 0, w, height);
+        shown[(size_t) slot] = true;
+        insertButtons[k].setBounds (juce::Rectangle<int> (22, 96).withCentre ({ juce::jmax (11, x - rackSeam / 2), height / 2 }));
+        x += w + rackSeam;
     }
+    for (size_t k = 0; k < insertButtons.size(); ++k)
+        insertButtons[k].setVisible (hasRoom && draggedSlot < 0 && k < chain.size());
 
-    const int gap = 6;
-    const int usableW = juce::jmax (200, rackArea.getWidth() - gap * (VoxalistRack::numSlots - 1));
-    int cumWeight = 0;
-
-    for (int pos = 0; pos < VoxalistRack::numSlots; ++pos)
+    // The add card (any free slot: adding appends to the chain) fills the rest of the view.
+    int right = x - rackSeam;
+    for (int s = 0; hasRoom && s < VoxalistRack::numSlots; ++s)
     {
-        const int origIdx = order[(size_t) pos];
-        const int wUnits = cachedSlotWeights[(size_t) origIdx];
-        const int x0 = rackArea.getX()
-                     + juce::roundToInt ((double) usableW * (double) cumWeight / (double) totalWeight)
-                     + pos * gap;
-        cumWeight += wUnits;
-        const int x1 = rackArea.getX()
-                     + juce::roundToInt ((double) usableW * (double) cumWeight / (double) totalWeight)
-                     + pos * gap;
-        const int w = x1 - x0;
-
-        if (rackCards[(size_t) origIdx] != nullptr)
+        if (audioProcessor.getSlotType (s) == VoxalistRack::ModuleType::empty)
         {
-            if (origIdx == draggedSlot)
-            {
-                rackCards[(size_t) origIdx]->setBounds (dragCurrentX, rackArea.getY(), w, rackArea.getHeight());
-            }
-            else
-            {
-                rackCards[(size_t) origIdx]->setBounds (x0, rackArea.getY(), w, rackArea.getHeight());
-            }
+            const int w = juce::jmax (unit, viewW - x);
+            rackCards[(size_t) s]->setBounds (x, 0, w, height);
+            shown[(size_t) s] = true;
+            right = x + w;
+            break;
         }
     }
+    for (int s = 0; s < VoxalistRack::numSlots; ++s)
+        rackCards[(size_t) s]->setVisible (shown[(size_t) s]);
+    rackContent.setSize (juce::jmax (viewW, right), height);
 }
 
 void VoxalistAudioProcessorEditor::resized()
@@ -809,8 +838,8 @@ void VoxalistAudioProcessorEditor::resized()
     mixKnob.setBounds (header.removeFromLeft (64).withSizeKeepingCentre (64, presetCardHeight + 8));
     header.removeFromLeft (12);
     // Name box capped at 400 px (the Mix knob took its room); the card centres on the window
-    // but never slides under the Mix knob. 650 px = the card's fixed controls and gaps below.
-    constexpr int presetNameWidth = 400, presetCardFixedWidth = 650;
+    // but never slides under the Mix knob. 700 px = the card's fixed controls and gaps below.
+    constexpr int presetNameWidth = 400, presetCardFixedWidth = 700;
     const int presetCardWidth = juce::jmin (presetCardFixedWidth + presetNameWidth, header.getWidth() - 31);
     const int presetCardX = juce::jmax (header.getX(), getWidth() / 2 - presetCardWidth / 2);
     presetCardBounds = { presetCardX, header.getY() + (headerHeight - presetCardHeight) / 2, presetCardWidth, presetCardHeight };
@@ -825,6 +854,8 @@ void VoxalistAudioProcessorEditor::resized()
     presetCardDividerXs[0] = dividerIn (presetArea.removeFromLeft (cellGap));
 
     masterPowerButton.setBounds (presetArea.removeFromRight (powerControlSize).expanded (0, 2));
+    presetArea.removeFromRight (topBarGap);
+    masterMuteButton.setBounds (presetArea.removeFromRight (powerControlSize).expanded (0, 2));
     presetCardDividerXs[4] = dividerIn (presetArea.removeFromRight (cellGap));
     copySideButton.setBounds (presetArea.removeFromRight (actionControlSize));
     presetArea.removeFromRight (4);
@@ -874,13 +905,16 @@ void VoxalistAudioProcessorEditor::resized()
     }
 
     masterIoSection.setBounds (getMasterIoArea());
+    // The view reaches into the left margin (room for the first "+") and the bottom margin
+    // (the scroll bar), so the cards keep the rack area.
+    rackViewport.setBounds (getRackArea().withTrimmedLeft (-rackLeadIn).withTrimmedBottom (-8));
     layoutRackCards();
 
-    if (expandedCurveEq != nullptr)
+    if (auto* panel = expandedCurveEq != nullptr ? static_cast<juce::Component*> (expandedCurveEq.get()) : expandedGate.get())
     {
         const auto rackArea = getRackArea();
         auto modalArea = rackArea.reduced (28, 16);
-        expandedCurveEq->setBounds (modalArea);
+        panel->setBounds (modalArea);
         closeExpandedEqButton.setBounds (modalArea.getRight() - 72, modalArea.getY() + 10, 60, 24);
     }
 }

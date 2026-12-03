@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Voxalist VERSION 1.0.0 LANGUAGES C CXX)
+if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment version")
+endif()
+
+project(Voxalist VERSION 1.0.34 LANGUAGES C CXX)
+
+option(VOXALIST_COPY_PLUGIN_AFTER_BUILD "Copy built plugins to local user plug-in folders" ON)
 
 include(FetchContent)
 
@@ -34,7 +40,11 @@ juce_add_plugin(Voxalist
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Voxalist needs audio input access to process microphones in Standalone mode."
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    HARDENED_RUNTIME_ENABLED TRUE
+    HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input
+    DESCRIPTION "Vocal channel strip"
+    VST3_CATEGORIES Fx Dynamics EQ
+    COPY_PLUGIN_AFTER_BUILD ${VOXALIST_COPY_PLUGIN_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE Nath
     PLUGIN_CODE Vxlt
     FORMATS AU VST3 Standalone
@@ -60,14 +70,12 @@ target_sources(Voxalist
         Source/DSP/FetCompressorModule.h
         Source/DSP/OptoCompressorModule.h
         Source/DSP/VcaCompressorModule.h
+        Source/DSP/DynamixModule.h
+        Source/DSP/VocalRiderModule.h
+        Source/DSP/RenaissanceVoxModule.h
         Source/DSP/SaturationModule.h
-        Source/DSP/GraphicEQModule.h
+        Source/DSP/DynamicEQModule.h
         Source/DSP/NoiseGateModule.h
-        Source/DSP/TonesModule.h
-        Source/DSP/ChannelEQModule.h
-        Source/DSP/WeftlineModule.h
-        Source/DSP/DeskModule.h
-        Source/DSP/TapeModule.h
         Source/DSP/RackChainEngine.h
         Source/UI/VoxalistLookAndFeel.h
         Source/UI/MasterIoSection.h

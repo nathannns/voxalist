@@ -1,0 +1,56 @@
+start: static 0.171, timing 0.796, ripple 13.306, crest 0.189, vocal 0.450 dB
+  it 0 cost 0.4808
+  it 50 cost 0.4529
+  it 100 cost 0.4510
+  it 150 cost 0.4510
+  it 200 cost 0.4510
+  it 250 cost 0.4510
+static: static 0.124, timing 0.764, ripple 12.373, crest 0.196, vocal 0.432 dB
+  it 0 cost 0.8679
+  it 50 cost 0.3471
+  it 100 cost 0.3288
+  it 150 cost 0.3265
+  it 200 cost 0.3191
+  it 250 cost 0.3176
+  it 300 cost 0.3172
+  it 350 cost 0.3144
+  it 400 cost 0.3141
+  it 450 cost 0.3137
+timing: static 0.220, timing 0.267, ripple 4.154, crest 0.233, vocal 0.158 dB
+  it 0 cost 0.2411
+  it 50 cost 0.2364
+  it 100 cost 0.2247
+  it 150 cost 0.2231
+static: static 0.136, timing 0.272, ripple 4.167, crest 0.198, vocal 0.173 dB
+  it 0 cost 0.3107
+  it 50 cost 0.2916
+  it 100 cost 0.2898
+  it 150 cost 0.2878
+  it 200 cost 0.2873
+  it 250 cost 0.2866
+timing: static 0.207, timing 0.239, ripple 2.988, crest 0.241, vocal 0.155 dB
+    case 0: 0.255 dB
+    case 1: 0.231 dB
+    case 2: 0.198 dB
+    case 3: 0.193 dB
+    case 4: 0.143 dB
+    case 5: 0.437 dB
+    case 6: 0.144 dB
+    case 7: 0.006 dB
+    case 8: 0.144 dB
+    case 9: 0.276 dB
+    case 10: 0.240 dB
+    case 11: 0.151 dB
+    case 12: 0.513 dB
+    case 13: 0.326 dB
+    case 14: 0.141 dB
+    case 15: 0.197 dB
+    case 16: 0.057 dB
+    case 17: 0.051 dB
+    case 18: 0.073 dB
+    case 19: 2.589 dB
+    case 20: 3.340 dB
+    case 21: 0.120 dB
+    case 22: 0.181 dB
+    case 23: 0.159 dB
+../../build/CompReference/comp_fit comp_targets.bin > fit_comp.txt 2>   468.56s user 2.78s system 357% cpu 2:12.02 total

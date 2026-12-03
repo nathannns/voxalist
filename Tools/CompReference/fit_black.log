@@ -1,0 +1,26 @@
+static: start 1.933 dB
+  it 0 cost 1.7825
+  it 50 cost 0.5757
+  it 100 cost 0.5589
+  it 150 cost 0.5099
+  it 200 cost 0.4116
+  it 250 cost 0.3481
+  it 300 cost 0.3402
+  it 350 cost 0.3334
+  it 400 cost 0.3254
+  it 450 cost 0.3245
+  it 500 cost 0.3239
+  it 550 cost 0.3220
+static: end 0.320 dB
+timing: start 0.621 dB
+  it 0 cost 0.6214
+  it 50 cost 0.4995
+  it 100 cost 0.4995
+  it 150 cost 0.4995
+  it 200 cost 0.4995
+  it 250 cost 0.4995
+  it 300 cost 0.4995
+  it 350 cost 0.4995
+  it 400 cost 0.4995
+  it 450 cost 0.4995
+timing: end 0.499 dB
